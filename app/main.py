@@ -1,4 +1,4 @@
-"""campus-app HTTP API (FastAPI)."""
+"""printing-queue HTTP API (FastAPI)."""
 
 import html
 import logging
