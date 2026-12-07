@@ -74,7 +74,7 @@ def load_settings() -> Settings:
         raise ConfigError(f"BUCKET is required for STORAGE_BACKEND={backend}")
 
     return Settings(
-        app_name=env("APP_NAME", "campus-app"),
+        app_name=env("APP_NAME", "printing-queue"),
         app_owner=env("APP_OWNER", "unknown student"),
         app_version=env("APP_VERSION", "dev"),
         git_sha=env("GIT_SHA", ""),

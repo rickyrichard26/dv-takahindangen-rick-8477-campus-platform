@@ -1,4 +1,6 @@
-# campus-app — final project template
+# Printing queue — CSS4003 DevOps 2 final project
+
+Service for managing print jobs. Built for the CSS4003 DevOps 2 final project.
 
 > **CSS4003 DevOps 2 — Final Project template (Narxoz University).** Click **“Use this template”** to create your own public repo.
 > Assignment: [final-project.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project.pdf) · Rubric: [final-project-rubric.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project-rubric.pdf) · Report template: [final-project-report-template.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project-report-template.pdf) · Free tier guide: [free-tier-guide.pdf](https://weeebdev-edu.github.io/css4003/pdfs/free-tier-guide.pdf)
@@ -66,7 +68,7 @@ secrets are mounted).
 | `CLICKHOUSE_URL` | no | `clickhouse://analytics:PW@clickhouse:8123/campus` | Enables the ClickHouse events table. |
 | `STORAGE_BACKEND` | no | `local` · `s3` · `gcs` | Where attachments go. |
 | `BUCKET` | for s3/gcs | `ivanov-230103-files` | Bucket name (or a folder for `local`). |
-| `APP_NAME` | no | `campus-app` | Shown on the home page. |
+| `APP_NAME` | no | `printing-queue` | Shown on the home page. |
 | `APP_OWNER` | no | `Ivanov Ivan (230103001)` | **Put your name and ID here.** Shown on `/` and `/info`. |
 | `APP_VERSION`, `GIT_SHA` | no | set by your CI | Shown on `/info`; useful to prove which release is running. |
 | `LOG_LEVEL`, `LOG_FORMAT` | no | `INFO`, `json` | Logging. Keep JSON in production. |
