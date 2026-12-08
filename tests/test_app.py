@@ -94,3 +94,25 @@ def test_secrets_from_files(tmp_path, monkeypatch):
 def test_job_validation(client):
     assert client.post("/api/jobs", json={"title": "x", "status": "lost"}).status_code == 422
     assert client.post("/api/jobs", json={"title": "x", "pages": 0}).status_code == 422
+
+
+def test_password_symbol_optional():
+    ok = "CorrectHorse2026Battery"
+    assert check_password(ok, min_length=15, require_symbol=False)["ok"] is True
+    assert check_password(ok, min_length=15, require_symbol=True)["ok"] is False
+    assert check_password("Abcdefghij1234", min_length=15, require_symbol=False)["ok"] is False
+    assert check_password("Abcdefghij12345", min_length=15, require_symbol=False)["ok"] is True
+
+
+def test_password_policy_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", GOOD_KEY)
+    monkeypatch.setenv("DB_URL", "sqlite://")
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    monkeypatch.setenv("BUCKET", str(tmp_path / "uploads"))
+    monkeypatch.setenv("PASSWORD_MIN_LENGTH", "15")
+    monkeypatch.setenv("PASSWORD_REQUIRE_SYMBOL", "false")
+    with TestClient(create_app()) as c:
+        r = c.post("/api/admin/check-password", json={"password": "CorrectHorse2026Battery"})
+        assert r.json()["ok"] is True
+        r = c.post("/api/admin/check-password", json={"password": "Abcdefghij1234"})
+        assert r.json()["ok"] is False
