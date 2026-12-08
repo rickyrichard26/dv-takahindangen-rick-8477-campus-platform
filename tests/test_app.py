@@ -33,30 +33,33 @@ def test_home_and_info_show_owner(client):
     assert info["db_engine"] == "sqlite"
 
 
-def test_items_crud(client):
-    r = client.post("/api/items", json={"title": "Lab 1", "description": "docker"})
+def test_jobs_crud(client):
+    r = client.post("/api/jobs", json={"title": "Lab 1", "description": "docker"})
     assert r.status_code == 201
-    item_id = r.json()["id"]
-    assert client.get(f"/api/items/{item_id}").json()["title"] == "Lab 1"
-    r = client.put(f"/api/items/{item_id}", json={"title": "Lab 1 v2"})
+    assert r.json()["pages"] == 1
+    assert r.json()["status"] == "queued"
+    job_id = r.json()["id"]
+    assert client.get(f"/api/jobs/{job_id}").json()["title"] == "Lab 1"
+    r = client.put(f"/api/jobs/{job_id}", json={"title": "Lab 1 v2", "pages": 3, "status": "printing"})
     assert r.json()["title"] == "Lab 1 v2"
-    assert len(client.get("/api/items").json()) == 1
-    assert client.delete(f"/api/items/{item_id}").status_code == 204
-    assert client.get(f"/api/items/{item_id}").status_code == 404
+    assert r.json()["status"] == "printing"
+    assert len(client.get("/api/jobs").json()) == 1
+    assert client.delete(f"/api/jobs/{job_id}").status_code == 204
+    assert client.get(f"/api/jobs/{job_id}").status_code == 404
 
 
 def test_attachment_roundtrip(client):
-    item_id = client.post("/api/items", json={"title": "with file"}).json()["id"]
-    r = client.post(f"/api/items/{item_id}/attachment", files={"file": ("a.txt", b"hello", "text/plain")})
+    job_id = client.post("/api/jobs", json={"title": "with file"}).json()["id"]
+    r = client.post(f"/api/jobs/{job_id}/attachment", files={"file": ("a.txt", b"hello", "text/plain")})
     assert r.json()["attachment_name"] == "a.txt"
-    assert client.get(f"/api/items/{item_id}/attachment").content == b"hello"
+    assert client.get(f"/api/jobs/{job_id}/attachment").content == b"hello"
 
 
 def test_metrics(client):
-    client.post("/api/items", json={"title": "m"})
+    client.post("/api/jobs", json={"title": "m"})
     body = client.get("/metrics").text
     assert "http_requests_total" in body
-    assert "items_total 1.0" in body
+    assert "print_jobs_total 1.0" in body
     assert "db_up 1.0" in body
 
 
@@ -86,3 +89,8 @@ def test_secrets_from_files(tmp_path, monkeypatch):
     assert s.secret_key == GOOD_KEY
     assert s.db_url == "postgresql+psycopg://app_rw:p%40ss%2Fword@db:5432/campus"
     assert s.db_engine == "postgresql"
+
+
+def test_job_validation(client):
+    assert client.post("/api/jobs", json={"title": "x", "status": "lost"}).status_code == 422
+    assert client.post("/api/jobs", json={"title": "x", "pages": 0}).status_code == 422

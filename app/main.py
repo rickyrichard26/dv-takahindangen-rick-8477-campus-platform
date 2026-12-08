@@ -7,6 +7,7 @@ import sys
 import time
 import uuid
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -16,7 +17,7 @@ from sqlalchemy import select
 
 from .analytics import Analytics
 from .config import ConfigError, Settings, load_settings
-from .db import Database, Item
+from .db import Database, PrintJob
 from .logs import setup_logging
 from .security import check_password
 from .storage import make_storage
@@ -25,12 +26,14 @@ log = logging.getLogger("campus")
 HOSTNAME = socket.gethostname()
 
 
-class ItemIn(BaseModel):
+class PrintJobIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
+    pages: int = Field(default=1, ge=1, le=1000)
+    status: Literal["queued", "printing", "done"] = "queued"
 
 
-class ItemOut(ItemIn):
+class PrintJobOut(PrintJobIn):
     id: int
     created_at: str
     attachment_name: str | None = None
@@ -40,13 +43,15 @@ class PasswordIn(BaseModel):
     password: str
 
 
-def to_out(item: Item) -> ItemOut:
-    return ItemOut(
-        id=item.id,
-        title=item.title,
-        description=item.description,
-        created_at=item.created_at.isoformat(),
-        attachment_name=item.attachment_name,
+def to_out(job: PrintJob) -> PrintJobOut:
+    return PrintJobOut(
+        id=job.id,
+        title=job.title,
+        description=job.description,
+        created_at=job.created_at.isoformat(),
+        pages=job.pages,
+        status=job.status,
+        attachment_name=job.attachment_name,
     )
 
 
@@ -60,7 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     registry = CollectorRegistry()
     requests_total = Counter("http_requests_total", "HTTP requests", ["method", "route", "status"], registry=registry)
     latency = Histogram("http_request_duration_seconds", "Request latency", ["method", "route"], registry=registry)
-    items_total = Gauge("items_total", "Items stored in the database", registry=registry)
+    print_jobs_total = Gauge("print_jobs_total", "Print jobs stored in the database", registry=registry)
     db_up = Gauge("db_up", "1 if the database answers", registry=registry)
 
     @asynccontextmanager
@@ -139,76 +144,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         up = db.ping()
         db_up.set(1 if up else 0)
         if up:
-            items_total.set(db.count_items())
+            print_jobs_total.set(db.count_jobs())
         return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
-    @app.get("/api/items", response_model=list[ItemOut])
+    @app.get("/api/jobs", response_model=list[PrintJobOut])
     def list_items(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
         with db.session() as s:
-            rows = s.scalars(select(Item).order_by(Item.id).limit(limit).offset(offset)).all()
+            rows = s.scalars(select(PrintJob).order_by(PrintJob.id).limit(limit).offset(offset)).all()
             return [to_out(i) for i in rows]
 
-    @app.post("/api/items", response_model=ItemOut, status_code=201)
-    def create_item(body: ItemIn):
+    @app.post("/api/jobs", response_model=PrintJobOut, status_code=201)
+    def create_job(body: PrintJobIn):
         with db.session() as s:
-            item = Item(title=body.title, description=body.description)
-            s.add(item)
+            job = PrintJob(title=body.title, description=body.description, pages=body.pages, status=body.status)
+            s.add(job)
             s.commit()
-            app.state.analytics.record("create", item.id)
-            return to_out(item)
+            app.state.analytics.record("create", job.id)
+            return to_out(job)
 
-    def get_or_404(s, item_id: int) -> Item:
-        item = s.get(Item, item_id)
-        if not item:
-            raise HTTPException(404, "item not found")
-        return item
+    def get_or_404(s, job_id: int) -> PrintJob:
+        job = s.get(PrintJob, job_id)
+        if not job:
+            raise HTTPException(404, "print job not found")
+        return job
 
-    @app.get("/api/items/{item_id}", response_model=ItemOut)
-    def get_item(item_id: int):
+    @app.get("/api/jobs/{job_id}", response_model=PrintJobOut)
+    def get_job(job_id: int):
         with db.session() as s:
-            return to_out(get_or_404(s, item_id))
+            return to_out(get_or_404(s, job_id))
 
-    @app.put("/api/items/{item_id}", response_model=ItemOut)
-    def update_item(item_id: int, body: ItemIn):
+    @app.put("/api/jobs/{job_id}", response_model=PrintJobOut)
+    def update_job(job_id: int, body: PrintJobIn):
         with db.session() as s:
-            item = get_or_404(s, item_id)
-            item.title, item.description = body.title, body.description
+            job = get_or_404(s, job_id)
+            job.title, job.description = body.title, body.description
+            job.pages, job.status = body.pages, body.status
             s.commit()
-            app.state.analytics.record("update", item.id)
-            return to_out(item)
+            app.state.analytics.record("update", job.id)
+            return to_out(job)
 
-    @app.delete("/api/items/{item_id}", status_code=204)
-    def delete_item(item_id: int):
+    @app.delete("/api/jobs/{job_id}", status_code=204)
+    def delete_job(job_id: int):
         with db.session() as s:
-            s.delete(get_or_404(s, item_id))
+            s.delete(get_or_404(s, job_id))
             s.commit()
-            app.state.analytics.record("delete", item_id)
+            app.state.analytics.record("delete", job_id)
         return Response(status_code=204)
 
-    @app.post("/api/items/{item_id}/attachment", response_model=ItemOut)
-    async def upload(item_id: int, file: UploadFile):
+    @app.post("/api/jobs/{job_id}/attachment", response_model=PrintJobOut)
+    async def upload(job_id: int, file: UploadFile):
         data = await file.read()
         if len(data) > 10 * 1024 * 1024:
             raise HTTPException(413, "file too large (max 10 MB)")
         with db.session() as s:
-            item = get_or_404(s, item_id)
-            key = f"items/{item_id}/{uuid.uuid4().hex}"
+            job = get_or_404(s, job_id)
+            key = f"jobs/{job_id}/{uuid.uuid4().hex}"
             storage.put(key, data, file.content_type or "application/octet-stream")
-            item.attachment_key, item.attachment_name = key, file.filename
-            item.attachment_type = file.content_type
+            job.attachment_key, job.attachment_name = key, file.filename
+            job.attachment_type = file.content_type
             s.commit()
-            app.state.analytics.record("attach", item.id)
-            return to_out(item)
+            app.state.analytics.record("attach", job.id)
+            return to_out(job)
 
-    @app.get("/api/items/{item_id}/attachment")
-    def download(item_id: int):
+    @app.get("/api/jobs/{job_id}/attachment")
+    def download(job_id: int):
         with db.session() as s:
-            item = get_or_404(s, item_id)
-            if not item.attachment_key:
+            job = get_or_404(s, job_id)
+            if not job.attachment_key:
                 raise HTTPException(404, "no attachment")
-            data = storage.get(item.attachment_key)
-            headers = {"content-disposition": f'attachment; filename="{item.attachment_name}"'}
-            return Response(data, media_type=item.attachment_type or "application/octet-stream", headers=headers)
+            data = storage.get(job.attachment_key)
+            headers = {"content-disposition": f'attachment; filename="{job.attachment_name}"'}
+            return Response(data, media_type=job.attachment_type or "application/octet-stream", headers=headers)
 
     @app.post("/api/admin/check-password")
     def password_policy(body: PasswordIn):
