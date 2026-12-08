@@ -54,7 +54,7 @@ jobs:
       - name: Build image
         run: docker build -t dv-takahindangen-rick-8477-app:ci .
       - name: Trivy image scan (fails on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: dv-takahindangen-rick-8477-app:ci
           severity: HIGH,CRITICAL
@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Trivy config scan (Dockerfile now; Terraform and k8s manifests later)
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
           scan-ref: .
