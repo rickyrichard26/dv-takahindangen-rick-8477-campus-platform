@@ -4,8 +4,10 @@
 
 -- Server-side password policy (component shipped with MySQL 8.x):
 INSTALL COMPONENT 'file://component_validate_password';
-SET GLOBAL validate_password.length = 12;
-SET GLOBAL validate_password.policy = 'MEDIUM';   -- upper/lower/digit/special
+-- Variant: minimum length 15, symbol NOT required.
+SET PERSIST validate_password.length = 15;
+SET PERSIST validate_password.policy = 'MEDIUM';          -- length + upper/lower + digit
+SET PERSIST validate_password.special_char_count = 0;     -- symbol not required
 
 CREATE DATABASE IF NOT EXISTS campus;
 
@@ -19,5 +21,5 @@ GRANT ALL PRIVILEGES ON campus.* TO 'admin'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON campus.* TO 'app_rw'@'%';
 GRANT SELECT ON campus.* TO 'app_ro'@'%';
 
--- Tighter: replace '%' with the app subnet, e.g. 'app_rw'@'10.42.2.%'.
+-- Tighter: replace '%' with the app subnet, e.g. 'app_rw'@'10.40.2.%' (VPC 10.40.0.0/16).
 FLUSH PRIVILEGES;
