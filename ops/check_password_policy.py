@@ -32,7 +32,7 @@ def main() -> int:
         STORAGE_BACKEND="local",
         BUCKET=tempfile.mkdtemp(),
         PASSWORD_MIN_LENGTH=str(MIN_LENGTH),
-        PASSWORD_REQUIRE_SYMBOL="false",
+        PASSWORD_REQUIRE_SYMBOL="false",  # noqa: S106 (boolean flag, not a secret)
     )
     from fastapi.testclient import TestClient
 
