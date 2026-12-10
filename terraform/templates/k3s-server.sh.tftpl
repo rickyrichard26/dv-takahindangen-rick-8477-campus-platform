@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# k3s server bootstrap (cloud-init user data).
+set -euxo pipefail
+exec > >(tee -a /var/log/k3s-bootstrap.log) 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y curl unzip jq
+
+curl -sSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscliv2.zip
+unzip -q /tmp/awscliv2.zip -d /tmp
+/tmp/aws/install
+
+curl -sfL https://get.k3s.io | K3S_TOKEN='${token}' INSTALL_K3S_EXEC="server --node-name ${node_name} --write-kubeconfig-mode 644" sh -
+
+until kubectl get nodes > /dev/null 2>&1; do sleep 5; done
+echo "k3s server ready"

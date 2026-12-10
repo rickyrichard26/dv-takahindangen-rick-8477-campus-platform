@@ -18,3 +18,15 @@ data/
 # keys
 *.pem
 *.key
+
+# Terraform
+terraform/.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+!*.tfvars.example
+
+# Terraform plan files
+*.tfplan
+tfplan
