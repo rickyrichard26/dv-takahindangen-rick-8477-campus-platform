@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+data:
+  APP_NAME: printing-queue
+  APP_OWNER: "Ricky Richard Takahindangen (78831)"
+  APP_VERSION: "0.1.0"
+  # ${DB_PASSWORD} is expanded by the app from DB_PASSWORD_FILE (a mounted Secret).
+  DB_URL: "mysql+pymysql://app_rw:${DB_PASSWORD}@mysql:3306/campus"
+  STORAGE_BACKEND: local
+  BUCKET: /app/data/uploads
+  LOG_LEVEL: INFO
+  LOG_FORMAT: json
+  PASSWORD_MIN_LENGTH: "15"
+  PASSWORD_REQUIRE_SYMBOL: "false"
