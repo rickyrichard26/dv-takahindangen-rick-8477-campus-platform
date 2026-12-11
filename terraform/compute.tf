@@ -24,13 +24,12 @@ resource "aws_key_pair" "main" {
 }
 
 resource "aws_instance" "server" {
-  ami                         = data.aws_ami.ubuntu.id
-  instance_type               = var.instance_type
-  subnet_id                   = aws_subnet.public.id
-  vpc_security_group_ids      = [aws_security_group.cluster.id, aws_security_group.web.id]
-  key_name                    = aws_key_pair.main.key_name
-  iam_instance_profile        = var.instance_profile
-  associate_public_ip_address = false
+  ami                    = data.aws_ami.ubuntu.id
+  instance_type          = var.instance_type
+  subnet_id              = aws_subnet.public.id
+  vpc_security_group_ids = [aws_security_group.cluster.id, aws_security_group.web.id]
+  key_name               = aws_key_pair.main.key_name
+  iam_instance_profile   = var.instance_profile
 
   metadata_options {
     http_endpoint               = "enabled"
@@ -49,6 +48,10 @@ resource "aws_instance" "server" {
     node_name = "${var.prefix}-server"
   })
   user_data_replace_on_change = true
+
+  lifecycle {
+    ignore_changes = [ami] # do not rebuild the nodes when a newer Ubuntu image is published
+  }
 
   tags = {
     Name = "${var.prefix}-k3s-server"
@@ -91,6 +94,10 @@ resource "aws_instance" "agent" {
     node_name = "${var.prefix}-agent"
   })
   user_data_replace_on_change = true
+
+  lifecycle {
+    ignore_changes = [ami] # do not rebuild the nodes when a newer Ubuntu image is published
+  }
 
   tags = {
     Name = "${var.prefix}-k3s-agent"
