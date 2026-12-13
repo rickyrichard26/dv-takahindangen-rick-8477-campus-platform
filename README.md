@@ -72,7 +72,7 @@ secrets are mounted).
 | `APP_OWNER` | no | `Ivanov Ivan (230103001)` | **Put your name and ID here.** Shown on `/` and `/info`. |
 | `APP_VERSION`, `GIT_SHA` | no | set by your CI | Shown on `/info`; useful to prove which release is running. |
 | `LOG_LEVEL`, `LOG_FORMAT` | no | `INFO`, `json` | Logging. Keep JSON in production. |
-| `PASSWORD_MIN_LENGTH` | no | `12` | Used by the password checker. |
+| `AUTH_POLICY_MIN_LENGTH` | no | `12` | Used by the password checker. |
 
 Cloud credentials are **not** configured here. boto3 (AWS) and
 google-cloud-storage (GCP) use their default credential chains: an instance

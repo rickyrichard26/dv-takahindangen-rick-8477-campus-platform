@@ -86,6 +86,6 @@ def load_settings() -> Settings:
         secret_key=secret_key,
         log_level=(env("LOG_LEVEL", "INFO") or "INFO").upper(),
         log_format=(env("LOG_FORMAT", "json") or "json").lower(),
-        password_min_length=int(env("PASSWORD_MIN_LENGTH", "12") or 12),
-        password_require_symbol=env("PASSWORD_REQUIRE_SYMBOL", "true").lower() in ("1", "true", "yes"),
+        password_min_length=int(env("AUTH_POLICY_MIN_LENGTH", "12") or 12),
+        password_require_symbol=env("AUTH_POLICY_REQUIRE_SYMBOL", "true").lower() in ("1", "true", "yes"),
     )
