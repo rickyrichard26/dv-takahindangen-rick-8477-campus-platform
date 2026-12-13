@@ -109,8 +109,8 @@ def test_password_policy_from_env(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_URL", "sqlite://")
     monkeypatch.setenv("STORAGE_BACKEND", "local")
     monkeypatch.setenv("BUCKET", str(tmp_path / "uploads"))
-    monkeypatch.setenv("PASSWORD_MIN_LENGTH", "15")
-    monkeypatch.setenv("PASSWORD_REQUIRE_SYMBOL", "false")
+    monkeypatch.setenv("AUTH_POLICY_MIN_LENGTH", "15")
+    monkeypatch.setenv("AUTH_POLICY_REQUIRE_SYMBOL", "false")
     with TestClient(create_app()) as c:
         r = c.post("/api/admin/check-password", json={"password": "CorrectHorse2026Battery"})
         assert r.json()["ok"] is True

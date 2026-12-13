@@ -9,7 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - Personal variant table (`VARIANT.md`).
 - Printing queue theme: `PrintJob` model (`print_jobs` table) and `/api/jobs` with `pages` and `status`.
-- Password policy from the variant: minimum length 15, symbol optional (`PASSWORD_REQUIRE_SYMBOL`),
+- Password policy from the variant: minimum length 15, symbol optional (`AUTH_POLICY_REQUIRE_SYMBOL`),
   plus `ops/check_password_policy.py`.
 - CI security gates: gitleaks, pip-audit, Trivy image scan, Trivy config scan, password policy check.
 
