@@ -35,5 +35,8 @@ aws ecr describe-images --region "$REGION" --repository-name "${PREFIX}-app" \
   --image-ids imageTag="$TAG" > /dev/null || { echo "error: image tag ${TAG} not found in ECR" >&2; exit 1; }
 
 echo "deploying ${IMAGE}"
-kubectl kustomize "$ROOT/k8s" | sed "s|__APP_IMAGE__|${IMAGE}|g" | kubectl apply -f -
+BUCKET="${PREFIX}-backups-${ACCOUNT}"
+kubectl kustomize --load-restrictor LoadRestrictionsNone "$ROOT/k8s" \
+  | sed -e "s|__APP_IMAGE__|${IMAGE}|g" -e "s|__BACKUP_BUCKET__|${BUCKET}|g" \
+  | kubectl apply -f -
 kubectl -n "$NAMESPACE" rollout status deploy/app --timeout=300s

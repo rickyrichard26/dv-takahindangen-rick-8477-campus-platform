@@ -1,0 +1,121 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-backup
+spec:
+  schedule: "22 3 * * *" # backup_cron_utc from the variant
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: mysql-backup
+            db-client: "true"
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ecr-pull
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: dump
+              image: mysql:8.4.6
+              command: ["/bin/bash", "/scripts/backup.sh"]
+              env:
+                - name: DB_HOST
+                  value: mysql
+                - name: DB_USER
+                  value: app_ro
+                - name: DB_PASSWORD_FILE
+                  value: /run/secrets/db/app_ro_password
+                - name: BACKUP_DIR
+                  value: /backup
+              securityContext:
+                runAsUser: 999
+                runAsGroup: 999
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: secrets
+                  mountPath: /run/secrets/db
+                  readOnly: true
+                - name: backup
+                  mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            - name: upload
+              image: __APP_IMAGE__
+              command: ["python", "-c"]
+              args:
+                - |
+                  import glob, os
+                  import boto3
+
+                  bucket = os.environ["BACKUP_BUCKET"]
+                  s3 = boto3.client("s3", region_name="us-east-1")
+                  files = sorted(glob.glob("/backup/*.sql.gz"))
+                  if not files:
+                      raise SystemExit("no backup file found")
+                  for path in files:
+                      key = "mysql/" + os.path.basename(path)
+                      s3.upload_file(path, bucket, key)
+                      print("uploaded", path, "to s3://%s/%s" % (bucket, key))
+              env:
+                - name: BACKUP_BUCKET
+                  value: __BACKUP_BUCKET__
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: scripts
+              configMap:
+                name: backup-script
+                defaultMode: 0444
+            - name: secrets
+              secret:
+                secretName: db-secrets
+                defaultMode: 0444
+                items:
+                  - key: app_ro_password
+                    path: app_ro_password
+            - name: backup
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}

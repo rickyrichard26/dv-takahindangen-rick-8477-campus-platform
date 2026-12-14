@@ -131,3 +131,19 @@ course and variant:
 
 Keep the app code mostly as it is: you're graded on how you build, ship, secure
 and run it, not on new features.
+
+## Troubleshooting: the app is down
+
+Work from the outside in. The namespace is `printing-queue`.
+
+| Step | Command | What it tells you |
+|---|---|---|
+| 1. Does it answer? | `./ops/healthcheck.sh http://<server-ip>` | `/healthz` = process alive, `/readyz` = database and storage reachable |
+| 2. Are the pods running? | `kubectl -n printing-queue get pods -o wide` | `CrashLoopBackOff`, `Pending`, restarts, which node |
+| 3. Why not? | `kubectl -n printing-queue describe pod <pod>` | events: failed probes, image pull errors, scheduling problems |
+| 4. What did the app say? | `kubectl -n printing-queue logs deploy/app --tail=100` | JSON log lines with `request_id` and `status` |
+| 5. Is the database up? | `kubectl -n printing-queue get sts,pvc` and `kubectl -n printing-queue logs mysql-0` | database pod and its volume |
+| 6. Is a node healthy? | `kubectl get nodes` and `kubectl top nodes` | `NotReady`, CPU/memory pressure |
+| 7. On the VM | `ss -ltnp`, `sudo journalctl -u k3s -n 100`, `df -h` | listening ports, k3s errors, full disk |
+| 8. Is the route open? | `curl -v http://<server-ip>/healthz` | firewall and ingress problems |
+| 9. Cannot reach the VM? | compare `curl -4 -s https://checkip.amazonaws.com` with `my_ip_cidr` | SSH is allowed only from the operator IP |
