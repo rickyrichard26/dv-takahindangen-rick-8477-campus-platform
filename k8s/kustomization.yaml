@@ -9,9 +9,13 @@ resources:
   - ingress.yaml
   - hpa.yaml
   - networkpolicy.yaml
+  - backup-cronjob.yaml
 configMapGenerator:
   - name: mysql-init
     files:
       - initdb.sh=mysql-initdb.sh
+  - name: backup-script
+    files:
+      - backup.sh=../ops/backup.sh
 generatorOptions:
   disableNameSuffixHash: true
