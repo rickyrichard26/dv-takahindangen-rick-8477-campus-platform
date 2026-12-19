@@ -14,3 +14,8 @@ scrape_configs:
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]
+  - job_name: printing-queue-resources
+    scrape_timeout: 12s
+    static_configs:
+      - targets: ["css4003-resource-exporter.printing-queue.svc.cluster.local:9104"]
+
