@@ -51,6 +51,7 @@ locals {
     "db/admin_password",
     "db/app_rw_password",
     "db/app_ro_password",
+    "db/backup_password",
     "app/secret_key",
   ]
 }
