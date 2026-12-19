@@ -10,7 +10,7 @@ variable "backup_retention_days" {
 resource "aws_ecr_repository" "app" {
   name                 = "${var.prefix}-app"
   image_tag_mutability = "IMMUTABLE"
-  force_delete         = true # lets terraform destroy remove a repository that holds images
+  force_delete         = false # image deletion requires separate, explicit approval
 
   image_scanning_configuration {
     scan_on_push = true

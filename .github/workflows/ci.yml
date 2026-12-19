@@ -29,6 +29,8 @@ jobs:
           bash -n ops/deploy-release.sh
           bash -n ops/ssm-deploy-release.sh
           bash -n ops/recover-terraform-state.sh
+          bash -n ops/reconcile-terraform-state.sh
+          bash -n ops/verify-existing-buckets.sh
 
   gitleaks:
     runs-on: ubuntu-latest

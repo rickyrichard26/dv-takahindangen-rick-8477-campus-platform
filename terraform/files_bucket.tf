@@ -16,7 +16,7 @@ resource "terraform_data" "files_bucket" {
   provisioner "local-exec" {
     interpreter = ["/bin/bash", "-c"]
     working_dir = path.module
-    command     = "bash ../ops/ensure-files-bucket.sh --apply"
+    command     = var.adopt_existing_buckets ? "bash ../ops/verify-existing-buckets.sh files" : "bash ../ops/ensure-files-bucket.sh --apply"
     environment = {
       PREFIX     = var.prefix
       AWS_REGION = var.region

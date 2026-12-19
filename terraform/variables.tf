@@ -37,3 +37,9 @@ variable "instance_profile" {
   type        = string
   default     = "LabInstanceProfile"
 }
+
+variable "adopt_existing_buckets" {
+  description = "Read-only verification instead of S3 creation/configuration when reconstructing the Terraform-only bucket entries."
+  type        = bool
+  default     = false
+}
