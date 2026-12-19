@@ -31,6 +31,37 @@ jobs:
           bash -n ops/recover-terraform-state.sh
           bash -n ops/reconcile-terraform-state.sh
           bash -n ops/verify-existing-buckets.sh
+          bash -n ops/verify-final-live.sh
+          bash -n ops/verify-acceptance-extra.sh
+      - name: Local MySQL Compose smoke (temporary CI runner)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'docker compose --profile mysql down --volumes --remove-orphans >/dev/null 2>&1 || true; rm -f .env' EXIT
+          pw=$(openssl rand -hex 24)
+          root_pw=$(openssl rand -hex 24)
+          secret=$(openssl rand -hex 32)
+          cat > .env <<ENV
+          APP_NAME=printing-queue
+          APP_OWNER=CSS4003-local-ci
+          APP_VERSION=ci
+          APP_PORT=8000
+          SECRET_KEY=$secret
+          DB_PASSWORD=$pw
+          DB_URL=mysql+pymysql://app_rw:$pw@mysql:3306/campus
+          MYSQL_ROOT_PASSWORD=$root_pw
+          STORAGE_BACKEND=local
+          BUCKET=/app/data/uploads
+          AUTH_POLICY_MIN_LENGTH=15
+          AUTH_POLICY_REQUIRE_SYMBOL=false
+          ENV
+          docker compose --profile mysql up -d --build --wait --wait-timeout 180
+          curl --fail --silent --show-error http://localhost:8000/readyz | jq -e '.ready==true'
+          curl --fail --silent --show-error http://localhost:8000/info | jq -e '.db_engine=="mysql" and .storage_backend=="local"'
+          curl --fail --silent --show-error -X POST http://localhost:8000/api/jobs \
+            -H 'Content-Type: application/json' -d '{"title":"CI smoke test","pages":2}' | jq -e '.pages==2'
+          echo "Local MySQL Compose smoke passed on isolated runner"
 
   gitleaks:
     runs-on: ubuntu-latest
