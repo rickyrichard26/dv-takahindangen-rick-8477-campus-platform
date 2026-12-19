@@ -30,3 +30,7 @@ crash.log
 # Terraform plan files
 *.tfplan
 tfplan
+
+# Confidential recovery files and JSON-formatted Terraform variables
+.recovery/
+*.tfvars.json
