@@ -1,0 +1,8 @@
+# ADR: Shared attachment bucket
+
+- Status: Proposed; cloud provisioning and verification pending.
+- Context: the app has two replicas on separate nodes. The original local backend is per-pod emptyDir storage, so attachments are not reliable across replicas or pod replacement. The backup bucket expires SQL objects after seven days and must not also hold application attachments.
+- Decision: use a separate account-named S3 bucket, `dv-takahindangen-rick-8477-files-<account>`, with public access blocked, server-side AES256 encryption and the existing instance role credential chain. Render its name into the app ConfigMap at deployment. Do not configure automatic attachment deletion.
+- IaC: Learner Lab denies a bucket read operation used by the provider; follow the existing Terraform CLI-provisioner workaround. The reviewed script creates or securely reuses the bucket and fails closed on ambiguous ownership errors. There is no destroy provisioner for attachments; independent deletion requires explicit approval. Terraform's synthetic resource can be created later to adopt the already-created bucket after plan review.
+- Migration: inventory database attachment references and per-pod files before restarting app replicas. If any existing attachments are referenced, copy and verify them or explicitly document unavailable objects before the cutover. Check the bucket via the instance-role credential chain before rolling out. Do not change production databases, the backup bucket, or the other CSS4005 project.
+- Verification: both replicas must report S3 backend and ready status; use a new demo job to upload and retrieve a test attachment, compare content hashes and validate the S3 object is private and encrypted. No runtime result claimed yet.
