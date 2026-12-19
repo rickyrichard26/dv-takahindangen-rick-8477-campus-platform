@@ -30,6 +30,7 @@ url="http://${service_ip}"
 curl --fail --silent --show-error --max-time 5 "$url/readyz" >/dev/null
 tmp="$(mktemp -d)"
 probe_pid=""
+: > "$tmp/probes"
 cleanup() {
   if [[ -n "$probe_pid" ]]; then
     touch "$tmp/stop"

@@ -20,7 +20,7 @@ server="$(aws ec2 describe-instances --region us-east-1 \
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 payload="$(base64 -w0 "$dir/deploy-release.sh")"
 params="$(jq -nc --arg payload "$payload" --arg image "$image" --arg sha "$sha" --arg version "$version" \
-  '{executionTimeout:["900"],commands:["set -euo pipefail","umask 077","tmp=$(mktemp -d)","trap '\''rm -rf \"$tmp\"'\'' EXIT",("printf %s "+$payload+" | base64 -d > \"$tmp/deploy-release.sh\""),("bash \"$tmp/deploy-release.sh\" "+$image+" "+$sha+" "+$version)]}')"
+  '{executionTimeout:["900"],commands:["set -eu","umask 077","tmp=$(mktemp -d)","trap '\''rm -rf \"$tmp\"'\'' EXIT",("printf %s "+$payload+" | base64 -d > \"$tmp/deploy-release.sh\""),("bash \"$tmp/deploy-release.sh\" "+$image+" "+$sha+" "+$version)]}')"
 cmd="$(aws ssm send-command --region us-east-1 --instance-ids "$server" --document-name AWS-RunShellScript \
   --comment "CSS4003 verified release deployment" --parameters "$params" --query Command.CommandId --output text)"
 [[ "$cmd" =~ ^[0-9a-f-]{36}$ ]]

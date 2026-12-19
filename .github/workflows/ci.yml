@@ -24,6 +24,10 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check . && ruff format --check .
       - run: pytest -q
+      - name: Validate release shell scripts
+        run: |
+          bash -n ops/deploy-release.sh
+          bash -n ops/ssm-deploy-release.sh
 
   gitleaks:
     runs-on: ubuntu-latest
@@ -193,7 +197,7 @@ jobs:
             version="${DEPLOY_REF#refs/tags/}"
             [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           fi
-          digest="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --query "imageIds[?imageTag=='$COMMIT_SHA'].imageDigest | [0]" --output text)"
+          digest="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --query "imageIds[?imageTag=='$COMMIT_SHA'].imageDigest | [0]" --output json | jq -r '. // "None"')"
           if [[ "$digest" == None ]]; then
             echo "existing=false" >> "$GITHUB_OUTPUT"
           else
@@ -246,7 +250,7 @@ jobs:
           if [[ "$EXISTING" == true ]]; then test "$digest" = "$EXISTING_DIGEST"; fi
           tag="$COMMIT_SHA"
           if [[ "$DEPLOY_REF" == refs/tags/* ]]; then
-            current="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --query "imageIds[?imageTag=='$VERSION'].imageDigest | [0]" --output text)"
+            current="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --query "imageIds[?imageTag=='$VERSION'].imageDigest | [0]" --output json | jq -r '. // "None"')"
             if [[ "$current" == None ]]; then
               manifest="$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" --image-ids imageDigest="$digest" --query 'images[0].imageManifest' --output text)"
               aws ecr put-image --repository-name "$ECR_REPOSITORY" --image-tag "$VERSION" --image-manifest "$manifest" >/dev/null
