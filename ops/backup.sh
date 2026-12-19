@@ -50,7 +50,7 @@ mkdir -p "$BACKUP_DIR"
 file="$BACKUP_DIR/${DB_NAME}-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
 trap 'rc=$?; if [[ $rc -ne 0 ]]; then rm -f "$file"; fi' EXIT
 echo "Backing up $DB_NAME on $DB_HOST"
-MYSQL_PWD="$DB_PASSWORD" mysqldump --connect-timeout=5 -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" \
+MYSQL_PWD="$DB_PASSWORD" mysqldump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" \
   --single-transaction --no-tablespaces --set-gtid-purged=OFF --skip-lock-tables "$DB_NAME" | gzip -9 > "$file"
 gzip -t "$file"
 [[ -s "$file" ]] || { echo "error: empty dump" >&2; exit 1; }
