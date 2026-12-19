@@ -1,6 +1,6 @@
 # Terraform state recovery — 2026-12-19
 
-Status: 26 resources successfully imported by the operator; first full plan reviewed, state-only bucket adoption and reconciled plan pending.
+Status: 26 imported resources plus 2 Terraform-only S3 entries; reconciled full plan reviewed (0 creates, 3 updates, 0 deletes). No full apply performed.
 
 The operator found only Movie Nights Terraform state/backup files in their CloudShell home and /tmp. CSS4003 live infrastructure was still running. Do not use the other project's state, destroy, or apply against an empty state. This is a recovery of existing infrastructure, not proof of a fresh deployment.
 
@@ -31,3 +31,16 @@ bash ops/reconcile-terraform-state.sh --adopt-state-only
 ```
 
 This is state recovery, not proof of destruction/recreation. The initial plan exposed unknown or different imported metadata, not evidence that the live EC2 nodes needed replacement. The reconciled plan and any remaining updates must be reviewed separately.
+
+## Reconciled plan (actual operator output, 19 December 2026)
+
+The initial adoption guard stopped safely because Terraform represented the adoption variable as a JSON string. After the guard was corrected in commit 434051d3a357ea2cb9fe3db32d16c43c1d2d183b (without relaxing the managed-resource or bucket-name checks), the operator reran the verified state-only adoption. Both S3 ownership/security checks passed; terraform_data.backup_bucket and terraform_data.files_bucket were added to state with read-only provisioners. No AWS S3 bucket or EC2 resource was created, updated, or deleted during the adoption.
+
+```text
+STATE-ONLY BUCKET ADOPTION COMPLETE
+terraform_data.backup_bucket
+terraform_data.files_bucket
+Full review plan: create 0, update 3, delete 0
+```
+
+Remaining in-place changes: both EC2 nodes (root_block_device, user_data_replace_on_change), and the backup-password SSM parameter (description, tags, tags_all). All replace_paths lists were empty. Neither the first nor the reconciled full plan was applied. Final zero-destroy plan is verified; a zero-change plan and a fresh destroy/apply round trip are not claimed. Do not run a full apply without separately reviewing these in-place changes.
