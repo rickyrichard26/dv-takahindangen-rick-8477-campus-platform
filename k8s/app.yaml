@@ -30,6 +30,8 @@ spec:
       app.kubernetes.io/name: app
   template:
     metadata:
+      annotations:
+        printing-queue/config-sha256: "__APP_CONFIG_HASH__"
       labels:
         app.kubernetes.io/name: app
         db-client: "true"

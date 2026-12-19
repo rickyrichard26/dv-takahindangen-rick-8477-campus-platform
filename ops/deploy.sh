@@ -39,7 +39,8 @@ BUCKET="${PREFIX}-backups-${ACCOUNT}"
 FILES_BUCKET="${PREFIX}-files-${ACCOUNT}"
 aws s3api head-bucket --region "$REGION" --bucket "$FILES_BUCKET" --expected-bucket-owner "$ACCOUNT" \
   || { echo "error: attachment bucket must be provisioned before deployment" >&2; exit 1; }
+CONFIG_HASH="$(sed -e "s|__FILES_BUCKET__|${FILES_BUCKET}|g" "$ROOT/k8s/app-config.yaml" | sha256sum | cut -d\  -f1)"
 kubectl kustomize --load-restrictor LoadRestrictionsNone "$ROOT/k8s" \
-  | sed -e "s|__APP_IMAGE__|${IMAGE}|g" -e "s|__BACKUP_BUCKET__|${BUCKET}|g" -e "s|__FILES_BUCKET__|${FILES_BUCKET}|g" \
+  | sed -e "s|__APP_IMAGE__|${IMAGE}|g" -e "s|__BACKUP_BUCKET__|${BUCKET}|g" -e "s|__FILES_BUCKET__|${FILES_BUCKET}|g" -e "s|__APP_CONFIG_HASH__|${CONFIG_HASH}|g" \
   | kubectl apply -f -
 kubectl -n "$NAMESPACE" rollout status deploy/app --timeout=300s
