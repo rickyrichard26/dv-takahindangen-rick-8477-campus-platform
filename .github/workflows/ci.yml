@@ -51,6 +51,8 @@ jobs:
           DB_PASSWORD=$pw
           DB_URL=mysql+pymysql://app_rw:$pw@mysql:3306/campus
           MYSQL_ROOT_PASSWORD=$root_pw
+          CLICKHOUSE_PASSWORD=$pw
+          GRAFANA_ADMIN_PASSWORD=$root_pw
           STORAGE_BACKEND=local
           BUCKET=/app/data/uploads
           AUTH_POLICY_MIN_LENGTH=15
