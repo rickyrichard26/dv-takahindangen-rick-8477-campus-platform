@@ -37,3 +37,10 @@ groups:
           severity: critical
         annotations:
           summary: "An application replica cannot reach MySQL"
+      - alert: PrintingQueueResourceExporterUnavailable
+        expr: (sum(up{job="printing-queue-resources"}) or vector(0)) < 1
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Node and database resource exporter is unavailable"
