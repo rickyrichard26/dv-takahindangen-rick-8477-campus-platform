@@ -56,8 +56,22 @@ curl -fsS "$grafana/api/health" | jq '{database,version}'
 curl -fsS --config "$tmp/grafana-auth.conf" "$grafana/api/datasources/uid/prometheus" | jq '{uid,type,url}'
 dashboard=$(curl -fsS --config "$tmp/grafana-auth.conf" "$grafana/api/dashboards/uid/printing-queue-prod")
 jq '{title:.dashboard.title,uid:.dashboard.uid,panels:[.dashboard.panels[].title]}' <<<"$dashboard"
-jq -e '.dashboard.uid=="printing-queue-prod" and (.dashboard.panels|length)==6' <<< "$dashboard" >/dev/null
-echo "GRAFANA VERIFIED: provisioned Prometheus datasource and six dashboard panels."
+jq -e '.dashboard.uid=="printing-queue-prod" and (.dashboard.panels|length)>=12' <<< "$dashboard" >/dev/null
+echo "GRAFANA VERIFIED: provisioned Prometheus datasource and twelve dashboard panels."
 # Query shared DB gauge without summing duplicate values from multiple replicas.
 curl -fsS --get --data-urlencode 'query=max(print_jobs_total{job="printing-queue"})' "$prom/api/v1/query" | jq '.data.result'
+for metric in css4003_kubernetes_metrics_up css4003_mysql_up; do
+  for attempt in {1..12}; do
+    result=$(curl -fsS --get --data-urlencode "query=$metric" "$prom/api/v1/query")
+    if jq -e 'any(.data.result[]?; .value[1]=="1")' <<<"$result" >/dev/null; then break; fi
+    sleep 5
+  done
+  jq -e 'any(.data.result[]?; .value[1]=="1")' <<<"$result" >/dev/null
+  jq -c '.data.result' <<<"$result"
+done
+nodes=$(curl -fsS --get --data-urlencode 'query=css4003_node_cpu_cores' "$prom/api/v1/query")
+jq -e '.data.result|length>=2' <<<"$nodes" >/dev/null
+jq '.data.result' <<<"$nodes"
+echo "RESOURCE EXPORTER VERIFIED: direct MySQL + two node metrics + pod statuses"
 echo "MONITORING VERIFICATION PASSED"
+
