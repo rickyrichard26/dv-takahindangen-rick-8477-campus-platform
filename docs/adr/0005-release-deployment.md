@@ -1,0 +1,11 @@
+# ADR 0005: Approval-gated CD with temporary Learner Lab authentication
+
+Status: Proposed; pipeline implementation committed, live push/tag verification pending.
+
+The public portfolio repository must not run untrusted PR code on a VM with LabInstanceProfile. AWS Academy Learner Lab does not permit creating the IAM role necessary for GitHub OIDC. Use the assignment's documented alternative: short-lived learner session credentials supplied by the operator to the protected GitHub `prod` environment immediately before a deployment, and removed after use. Never put these values in a GitHub issue, repository file, shell history, or chat. No extra VM, permanent access key or IAM user is required.
+
+The CI workflow executes every gate before running its deployment job on pushes to main or semver tags. Configure the prod environment with required reviewer approval **before merging**. Only main and version tags are allowed to deploy; GitHub-hosted runners are used. The job checks the registry, builds an image (or pulls a previously published immutable SHA image), verifies the source-revision label for reused images, runs Trivy on that image, and pushes an immutable full-SHA tag. Version tags reference the same SHA digest, not a rebuild. Only the named project server is selected via EC2 tags. SSM runs a narrowly scoped deployment script on that server: refresh ECR pull credentials, patch only the application Deployment, check each running replica's version and readiness, and roll back to the previous revision on failed verification. No DB, stateful volume, other project, or logging/monitoring resource is changed.
+
+Manual rollback on the existing server: `k3s kubectl -n printing-queue rollout undo deployment/app && k3s kubectl -n printing-queue rollout status deployment/app`. Verify `/info` and `/readyz` afterward. Kubernetes revision history is finite; for older releases use their immutable ECR tag + digest. Credential rotation during the job can still cause failure; refresh the temporary environment secrets, then rerun failed jobs. A real production setup should use least-privilege OIDC instead of LabRole.
+
+Evidence: pending first approved main deployment, tagged release, and explicit rollback drill. The continuous readiness loop tests the service at 250 ms intervals (plus request time); it samples requests, not a guarantee for all clients.

@@ -37,7 +37,7 @@ get() {
     --query Parameter.Value --output text
 }
 
-for name in root_password admin_password app_rw_password app_ro_password; do
+for name in root_password admin_password app_rw_password app_ro_password backup_password; do
   printf '%s' "$(get "db/${name}")" > "$tmp/$name"
 done
 printf '%s' "$(get app/secret_key)" > "$tmp/secret_key"
@@ -50,6 +50,7 @@ kubectl -n "$NAMESPACE" create secret generic db-secrets \
   --from-file=admin_password="$tmp/admin_password" \
   --from-file=app_rw_password="$tmp/app_rw_password" \
   --from-file=app_ro_password="$tmp/app_ro_password" \
+  --from-file=backup_password="$tmp/backup_password" \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl -n "$NAMESPACE" create secret generic app-secrets \

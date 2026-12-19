@@ -5,6 +5,7 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -23,6 +24,46 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check . && ruff format --check .
       - run: pytest -q
+      - name: Validate release shell scripts
+        run: |
+          bash -n ops/deploy-release.sh
+          bash -n ops/ssm-deploy-release.sh
+          bash -n ops/recover-terraform-state.sh
+          bash -n ops/reconcile-terraform-state.sh
+          bash -n ops/verify-existing-buckets.sh
+          bash -n ops/verify-final-live.sh
+          bash -n ops/verify-acceptance-extra.sh
+      - name: Local MySQL Compose smoke (temporary CI runner)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'docker compose --profile mysql down --volumes --remove-orphans >/dev/null 2>&1 || true; rm -f .env' EXIT
+          pw=$(openssl rand -hex 24)
+          root_pw=$(openssl rand -hex 24)
+          secret=$(openssl rand -hex 32)
+          cat > .env <<ENV
+          APP_NAME=printing-queue
+          APP_OWNER=CSS4003-local-ci
+          APP_VERSION=ci
+          APP_PORT=8000
+          SECRET_KEY=$secret
+          DB_PASSWORD=$pw
+          DB_URL=mysql+pymysql://app_rw:$pw@mysql:3306/campus
+          MYSQL_ROOT_PASSWORD=$root_pw
+          CLICKHOUSE_PASSWORD=$pw
+          GRAFANA_ADMIN_PASSWORD=$root_pw
+          STORAGE_BACKEND=local
+          BUCKET=/app/data/uploads
+          AUTH_POLICY_MIN_LENGTH=15
+          AUTH_POLICY_REQUIRE_SYMBOL=false
+          ENV
+          docker compose --profile mysql up -d --build --wait --wait-timeout 180
+          curl --fail --silent --show-error http://localhost:8000/readyz | jq -e '.ready==true'
+          curl --fail --silent --show-error http://localhost:8000/info | jq -e '.db_engine=="mysql" and .storage_backend=="local"'
+          curl --fail --silent --show-error -X POST http://localhost:8000/api/jobs \
+            -H 'Content-Type: application/json' -d '{"title":"CI smoke test","pages":2}' | jq -e '.pages==2'
+          echo "Local MySQL Compose smoke passed on isolated runner"
 
   gitleaks:
     runs-on: ubuntu-latest
@@ -87,3 +128,179 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Password policy gate (min length 15, symbol not required)
         run: python ops/check_password_policy.py
+
+  mysql-backup-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test actual MySQL 8.4.6 backup client and least-privilege account
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'docker rm -f backup-ci-db >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          root_pw=$(openssl rand -hex 24)
+          backup_pw=$(openssl rand -hex 24)
+          docker run -d --name backup-ci-db -e MYSQL_ROOT_PASSWORD="$root_pw" \
+            -e MYSQL_DATABASE=campus mysql:8.4.6
+          ready=0
+          for attempt in $(seq 1 45); do
+            if docker exec backup-ci-db sh -c 'test "$(cat /proc/1/comm)" = mysqld' \
+              && docker exec -e MYSQL_PWD="$root_pw" backup-ci-db mysql -uroot campus -Nse 'SELECT 1' >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = 1
+          docker exec -i -e MYSQL_PWD="$root_pw" backup-ci-db mysql -uroot <<SQL
+          CREATE TABLE campus.print_jobs (id INT PRIMARY KEY);
+          INSERT INTO campus.print_jobs VALUES (1);
+          CREATE USER 'backup'@'%' IDENTIFIED BY '${backup_pw}';
+          GRANT SELECT, SHOW VIEW, TRIGGER ON campus.* TO 'backup'@'%';
+          SQL
+          docker run --rm --network container:backup-ci-db \
+            -e DB_HOST=127.0.0.1 -e DB_USER=backup -e DB_PASSWORD="$backup_pw" -e BACKUP_DIR=/backup \
+            -v "$PWD/ops/backup.sh:/scripts/backup.sh:ro" -v "$tmp:/backup" \
+            --entrypoint bash mysql:8.4.6 /scripts/backup.sh
+          gzip -t "$tmp/"*.sql.gz
+          gzip -dc "$tmp/"*.sql.gz | grep 'INSERT INTO `print_jobs`' >/dev/null
+          echo "Actual mysqldump backup and data check passed"
+
+  monitoring-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Prometheus configuration and personal alert thresholds
+        run: |
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/k8s/monitoring:/etc/prometheus:ro" -w /etc/prometheus prom/prometheus:v3.5.0 check config prometheus.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/k8s/monitoring:/etc/prometheus:ro" -w /etc/prometheus prom/prometheus:v3.5.0 test rules alerts.test.yml
+          python3 -m json.tool k8s/monitoring/printing-queue.json >/dev/null
+          bash -n ops/install-monitoring.sh
+          bash -n ops/verify-monitoring.sh
+
+  logging-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Loki and Alloy with pinned production binaries
+        run: |
+          docker run --rm -v "$PWD/k8s/logging:/work:ro" grafana/loki:3.7.11 -config.file=/work/loki.yml -verify-config=true
+          docker run --rm --entrypoint /bin/alloy -v "$PWD/k8s/logging:/work:ro" grafana/alloy:v1.23.0 validate /work/config.alloy
+          python3 -m json.tool k8s/monitoring/printing-queue-logs.json >/dev/null
+          bash -n ops/install-logging.sh
+          bash -n ops/verify-logging.sh
+
+  deploy:
+    # Only trusted pushes; PR/fork code never gets AWS credentials.
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [test, gitleaks, pip-audit, trivy-image, iac-scan, password-policy, mysql-backup-integration, monitoring-config, logging-config]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: prod
+    concurrency:
+      group: css4003-prod
+      cancel-in-progress: false
+    env:
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_PAGER: ""
+      ECR_REPOSITORY: dv-takahindangen-rick-8477-app
+      COMMIT_SHA: ${{ github.sha }}
+      DEPLOY_REF: ${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve immutable image (reuse an already-published SHA)
+        id: image
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY" && test -n "$AWS_SESSION_TOKEN"
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          registry="$account.dkr.ecr.us-east-1.amazonaws.com"
+          repo="$registry/$ECR_REPOSITORY"
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null
+          version="sha-${COMMIT_SHA:0:7}"
+          if [[ "$DEPLOY_REF" == refs/tags/* ]]; then
+            version="${DEPLOY_REF#refs/tags/}"
+            [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          digest="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --query "imageIds[?imageTag=='$COMMIT_SHA'].imageDigest | [0]" --output json | jq -r '. // "None"')"
+          if [[ "$digest" == None ]]; then
+            echo "existing=false" >> "$GITHUB_OUTPUT"
+          else
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" >/dev/null
+            trap 'docker logout "$registry" >/dev/null 2>&1 || true' EXIT
+            docker pull "$repo@$digest"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$repo@$digest")" = "$COMMIT_SHA"
+            docker tag "$repo@$digest" css4003-release:verified
+            echo "existing=true" >> "$GITHUB_OUTPUT"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "repo=$repo"
+            echo "registry=$registry"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build release image
+        if: steps.image.outputs.existing == 'false'
+        run: docker build --label "org.opencontainers.image.revision=$COMMIT_SHA" -t css4003-release:verified .
+      - name: Scan the exact image to be deployed
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: css4003-release:verified
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - name: Publish immutable SHA and optional semver tag
+        id: publish
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          REPO: ${{ steps.image.outputs.repo }}
+          REGISTRY: ${{ steps.image.outputs.registry }}
+          EXISTING: ${{ steps.image.outputs.existing }}
+          EXISTING_DIGEST: ${{ steps.image.outputs.digest }}
+          VERSION: ${{ steps.image.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXISTING" == false ]]; then
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY" >/dev/null
+            trap 'docker logout "$REGISTRY" >/dev/null 2>&1 || true' EXIT
+            docker tag css4003-release:verified "$REPO:$COMMIT_SHA"
+            docker push "$REPO:$COMMIT_SHA"
+          fi
+          digest="$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$COMMIT_SHA" --query 'imageDetails[0].imageDigest' --output text)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ "$EXISTING" == true ]]; then test "$digest" = "$EXISTING_DIGEST"; fi
+          tag="$COMMIT_SHA"
+          if [[ "$DEPLOY_REF" == refs/tags/* ]]; then
+            current="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --query "imageIds[?imageTag=='$VERSION'].imageDigest | [0]" --output json | jq -r '. // "None"')"
+            if [[ "$current" == None ]]; then
+              manifest="$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" --image-ids imageDigest="$digest" --query 'images[0].imageManifest' --output text)"
+              aws ecr put-image --repository-name "$ECR_REPOSITORY" --image-tag "$VERSION" --image-manifest "$manifest" >/dev/null
+            fi
+            test "$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$VERSION" --query 'imageDetails[0].imageDigest' --output text)" = "$digest"
+            tag="$VERSION"
+          fi
+          echo "image=$REPO:$tag@$digest" >> "$GITHUB_OUTPUT"
+          aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$tag" --query 'imageDetails[0].{Digest:imageDigest,Tags:imageTags,CompressedBytes:imageSizeInBytes}' --output json
+      - name: Deploy via SSM and verify continuous readiness
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          IMAGE: ${{ steps.publish.outputs.image }}
+          VERSION: ${{ steps.image.outputs.version }}
+        run: bash ops/ssm-deploy-release.sh "$IMAGE" "$COMMIT_SHA" "$VERSION"

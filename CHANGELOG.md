@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+- Dedicated least-privilege MySQL backup account, retry logic and isolated restore drill.
+- Private S3 attachments shared by all application replicas.
+- Prometheus/Grafana and Loki/Alloy monitoring and structured centralized logs.
+- CI-gated deployment to the existing k3s cluster using immutable ECR images, GitHub environment approval and SSM. Live CD deployment and release evidence are pending.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

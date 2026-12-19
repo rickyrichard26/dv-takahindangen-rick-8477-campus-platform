@@ -1,0 +1,46 @@
+groups:
+  - name: printing-queue
+    rules:
+      - record: printing_queue:http_requests:rate5m
+        expr: sum(rate(http_requests_total{job="printing-queue",route!~"/metrics|/healthz|/readyz"}[5m]))
+      - record: printing_queue:http_error_ratio:rate5m
+        expr: |
+          (sum(rate(http_requests_total{job="printing-queue",status=~"5..",route!~"/metrics|/healthz|/readyz"}[5m])) or vector(0))
+          / clamp_min(printing_queue:http_requests:rate5m, 0.000000001)
+      - record: printing_queue:http_p95_seconds:rate5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="printing-queue",route!~"/metrics|/healthz|/readyz"}[5m])))
+      - alert: PrintingQueueHighErrorRate
+        expr: printing_queue:http_error_ratio:rate5m > 0.01 and printing_queue:http_requests:rate5m > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Printing queue 5xx rate exceeds 1%"
+      - alert: PrintingQueueHighP95Latency
+        expr: printing_queue:http_p95_seconds:rate5m > 0.7 and printing_queue:http_requests:rate5m > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Printing queue p95 exceeds 700 ms"
+      - alert: PrintingQueueReplicaUnavailable
+        expr: (sum(up{job="printing-queue"}) or vector(0)) < 2
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Fewer than two application replicas are scrapeable"
+      - alert: PrintingQueueDatabaseUnavailable
+        expr: min(db_up{job="printing-queue"}) < 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "An application replica cannot reach MySQL"
+      - alert: PrintingQueueResourceExporterUnavailable
+        expr: (sum(up{job="printing-queue-resources"}) or vector(0)) < 1
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Node and database resource exporter is unavailable"

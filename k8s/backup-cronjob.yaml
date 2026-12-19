@@ -3,7 +3,7 @@ kind: CronJob
 metadata:
   name: mysql-backup
 spec:
-  schedule: "22 3 * * *" # backup_cron_utc from the variant
+  schedule: "22 3 * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
@@ -24,6 +24,7 @@ spec:
             runAsNonRoot: true
             runAsUser: 10001
             runAsGroup: 10001
+            fsGroup: 10001 # shared dump and upload volumes
             seccompProfile:
               type: RuntimeDefault
           initContainers:
@@ -34,9 +35,9 @@ spec:
                 - name: DB_HOST
                   value: mysql
                 - name: DB_USER
-                  value: app_ro
+                  value: backup
                 - name: DB_PASSWORD_FILE
-                  value: /run/secrets/db/app_ro_password
+                  value: /run/secrets/db/backup_password
                 - name: BACKUP_DIR
                   value: /backup
               securityContext:
@@ -72,16 +73,14 @@ spec:
                 - |
                   import glob, os
                   import boto3
-
                   bucket = os.environ["BACKUP_BUCKET"]
-                  s3 = boto3.client("s3", region_name="us-east-1")
                   files = sorted(glob.glob("/backup/*.sql.gz"))
                   if not files:
                       raise SystemExit("no backup file found")
                   for path in files:
                       key = "mysql/" + os.path.basename(path)
-                      s3.upload_file(path, bucket, key)
-                      print("uploaded", path, "to s3://%s/%s" % (bucket, key))
+                      boto3.client("s3", region_name="us-east-1").upload_file(path, bucket, key)
+                      print("uploaded", os.path.basename(path))
               env:
                 - name: BACKUP_BUCKET
                   value: __BACKUP_BUCKET__
@@ -111,10 +110,10 @@ spec:
             - name: secrets
               secret:
                 secretName: db-secrets
-                defaultMode: 0444
+                defaultMode: 0440
                 items:
-                  - key: app_ro_password
-                    path: app_ro_password
+                  - key: backup_password
+                    path: backup_password
             - name: backup
               emptyDir: {}
             - name: tmp

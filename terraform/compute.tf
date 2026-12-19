@@ -16,11 +16,24 @@ data "aws_ami" "ubuntu" {
 resource "random_password" "k3s_token" {
   length  = 48
   special = false
+
+  # The imported random provider metadata assumes special characters even though
+  # the existing token was verified alphanumeric and identical on both nodes.
+  # Keep the existing join token; changing it requires an explicit rotation.
+  lifecycle {
+    ignore_changes = [special]
+  }
 }
 
 resource "aws_key_pair" "main" {
   key_name   = "${var.prefix}-key"
   public_key = var.ssh_public_key
+
+  # The AWS provider cannot reconstruct public_key from an imported key pair.
+  # Use the supplied key on creation; key rotation is an explicit operation.
+  lifecycle {
+    ignore_changes = [public_key]
+  }
 }
 
 resource "aws_instance" "server" {
@@ -50,7 +63,9 @@ resource "aws_instance" "server" {
   user_data_replace_on_change = true
 
   lifecycle {
-    ignore_changes = [ami] # do not rebuild the nodes when a newer Ubuntu image is published
+    # Preserve the bootstrapped control plane and node-local persistent data.
+    # Bootstrap/AMI changes affect newly created nodes, not existing nodes.
+    ignore_changes = [ami, user_data]
   }
 
   tags = {
@@ -96,7 +111,9 @@ resource "aws_instance" "agent" {
   user_data_replace_on_change = true
 
   lifecycle {
-    ignore_changes = [ami] # do not rebuild the nodes when a newer Ubuntu image is published
+    # Preserve the bootstrapped control plane and node-local persistent data.
+    # Bootstrap/AMI changes affect newly created nodes, not existing nodes.
+    ignore_changes = [ami, user_data]
   }
 
   tags = {

@@ -1,149 +1,122 @@
-# Printing queue — CSS4003 DevOps 2 final project
+# Printing Queue | CSS4003 DevOps 2
 
-Service for managing print jobs. Built for the CSS4003 DevOps 2 final project.
+Ricky Richard Takahindangen (78831) — AWS Academy Learner Lab, us-east-1.
 
-> **CSS4003 DevOps 2 — Final Project template (Narxoz University).** Click **“Use this template”** to create your own public repo.
-> Assignment: [final-project.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project.pdf) · Rubric: [final-project-rubric.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project-rubric.pdf) · Report template: [final-project-report-template.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project-report-template.pdf) · Free tier guide: [free-tier-guide.pdf](https://weeebdev-edu.github.io/css4003/pdfs/free-tier-guide.pdf)
+Manage printing jobs (`/api/jobs`), page counts, status and file attachments. The service is a FastAPI app backed by self-hosted MySQL and shared private S3 storage. This repository is the production-platform project, not a managed database service.
 
+- [Personal variant](VARIANT.md)
+- [Final project report](REPORT.md)
+- [Defence runbook](docs/DEFENCE.md)
+- [Verified backup & restore](docs/verification/backup-restore-20261219.md)
+- [Verified monitoring](docs/verification/monitoring-20261219.md)
+- [Verified logging](docs/verification/logging-20261219.md)
+- [Terraform state recovery](docs/verification/terraform-recovery-20261219.md)
+- [CI/CD run](https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/actions/runs/50472513144) — 9 CI jobs passed; deploy skipped on PR
+- [Architecture decisions](docs/adr/) | [Changelog](CHANGELOG.md)
 
-A small, production-shaped web service that you **deploy and operate** for your
-final project. The app is done for you, already observable and configurable.
-Your job is everything around it: infrastructure, containers, orchestration,
-CI/CD, secrets, monitoring, logging, security and the database.
+## Architecture
 
-Click **Use this template** to create your own repository (public, so it works
-as a portfolio). Read your course's final-project assignment for the exact
-requirements and your personal variant.
+```mermaid
+flowchart TB
+  U[HTTP client] --> I[Traefik ingress]
+  subgraph VPC["AWS us-east-1 VPC 10.40.0.0/16"]
+    subgraph Public["Public 10.40.1.0/24"]
+      S[k3s server t3.medium]
+      I --> A1[App replica]
+      N[NAT Gateway]
+      S --- A1
+    end
+    subgraph Private["Private 10.40.2.0/24"]
+      K[k3s agent t3.medium]
+      A2[App replica]
+      M[(MySQL 8.4.6 local-path PVC)]
+      K --- A2
+      K --> N
+    end
+    I --> A2
+    S <--> K
+    A1 --> M
+    A2 --> M
+    A1 --> P[Prometheus]
+    A2 --> P
+    F[Alloy] --> L[Loki]
+    P --> G[Grafana]
+    L --> G
+  end
+  A1 --> FS[(Private S3 attachments)]
+  A2 --> FS
+  M --> B[Backup CronJob]
+  B --> BS[(Private S3 backups)]
+  E[ECR] --> A1
+  E --> A2
+  Q[SSM SecureString] --> A1
+  Q --> A2
+  Q --> M
+```
 
-## What the app does
+Diagram arrows indicate logical service dependencies; database and observability are internal to the cluster, not exposed to the Internet. The observability stack uses existing nodes and local-path PVCs.
 
-- Stores **items** (title, description) in a relational database:
-  **PostgreSQL** or **MySQL**.
-- Stores **attachments** in object storage: a local folder, **Amazon S3** or
-  **Google Cloud Storage**.
-- Optionally records every write as an event in **ClickHouse** (analytics).
-- Exposes **health checks**, **Prometheus metrics** and **JSON logs**.
-- Has a **password policy checker** you can use in your security checks.
+## Deploy from zero (new, approved lab only)
 
-## Run it locally (5 minutes)
+Use a separate Terraform working directory and never reuse the CSS4005 state. See the [state recovery runbook](docs/verification/terraform-recovery-20261219.md) if the existing CSS4003 infrastructure is already running. Never apply against an empty state in a populated lab.
 
-You need Docker with Compose.
+1. Activate Learner Lab, use region `us-east-1`, verify `aws sts get-caller-identity` and available credits. Terraform 1.9.8 was used; version >=1.5 required. Use an approved SSH public key and the operator's /32 CIDR in `terraform/terraform.tfvars` (copy the example and edit).
+2. In `terraform/`, run `terraform init`, `terraform validate`, `terraform plan -out=review.tfplan`. Review cost and changes. Only apply the saved approved plan in a clean environment; never apply a plan proposing an unintended replacement/deletion. Keep state and plan private.
+3. Replace the six SSM SecureString placeholder values with strong, generated values (15+ characters; use a supported alphanumeric or hex alphabet for the SQL init scripts; application SECRET_KEY 32+). Use the private AWS console/CLI, no shell tracing, screenshots or secret values in Git.
+4. Publish a non-root image with a Git SHA tag to the project ECR repository. The verified existing image tag was `537123a`; the new CI workflow uses the full SHA. For the existing cluster, S3 attachment storage is already provisioned.
+5. On the authorized k3s server, using the repository and the LabInstanceProfile, run the operator scripts:
 
 ```bash
-cp .env.example .env            # edit the values; never commit .env
-docker compose up --build       # app + PostgreSQL
-curl localhost:8000/readyz      # {"ready":true,...}
-curl -X POST localhost:8000/api/items -H 'content-type: application/json' -d '{"title":"hello"}'
+bash ops/sync-secrets.sh
+bash ops/refresh-ecr-secret.sh
+bash ops/deploy.sh <existing-immutable-ECR-tag>
+bash ops/install-monitoring.sh --apply
+bash ops/install-logging.sh --apply
 ```
 
-Other local setups:
+Ensure the MySQL initialization and readiness complete before testing. Existing MySQL volumes require `ops/migrate-backup.sh` rather than reinitialization. **Do not delete production PVCs.**
+
+## Runtime and local development
+
+- `GET /info` — version, owner, serving pod, storage backend
+- `GET /healthz` — liveness
+- `GET /readyz` — dependency readiness
+- `GET /metrics` — Prometheus metrics
+- `GET/POST /api/jobs` — list/create print jobs
+- `POST/GET /api/jobs/{id}/attachment` — upload/download attachments
+- `POST /api/admin/check-password` — policy check
+
+For local development, copy `.env.example` to `.env`, set local secret values, then use the MySQL Compose profile (`docker compose --profile mysql up --build`). Verify the DB URL and `curl http://localhost:8000/readyz`. Run tests and lint via `make venv && make test && make lint`. Local Compose execution is not claimed as a newly verified test.
+
+## Deployment, rollback, monitoring and logging
+
+The CI workflow runs pull-request security gates. A trusted main/tag push can run the deployment job after the gates succeed. Configure GitHub Environment `prod` required reviewer approval first. Learner Lab permits the documented short-lived environment secrets alternative (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN). Never expose them in Git, workflow logs or chat. See [ADR 0005](docs/adr/0005-release-deployment.md). Live execution of the new CD job remains pending.
+
+Rollback on the existing server (after authorized release and review):
+```bash
+k3s kubectl -n printing-queue rollout undo deployment/app
+k3s kubectl -n printing-queue rollout status deployment/app
+```
+
+Grafana is internal, accessible using authorized local port-forwarding; do not publish dashboards to the Internet.
+- Prometheus dashboard uid `printing-queue-prod`: RED, scrape status, DB health.
+- Loki dashboard uid `printing-queue-logs`: structured request logs from both replicas.
+- Example LogQL: `{namespace="printing-queue",pod="app-6bdb7bf46-fnmzr"} | json | request_id="css4003-loki-1797671854-12188"`.
+- Backup daily 03:22 UTC, seven-day retention. Isolated restore confirmed four rows; do not drop the production database.
+
+## Troubleshooting
 
 ```bash
-# MySQL instead of PostgreSQL: switch DB_URL in .env to the mysql line, then
-docker compose --profile mysql up --build
-# ClickHouse analytics: uncomment CLICKHOUSE_URL in .env, then
-docker compose --profile clickhouse up --build
-# Prometheus (:9090) + Grafana (:3000, admin / GRAFANA_ADMIN_PASSWORD) with a ready dashboard
-docker compose --profile monitoring up --build
-# Port already taken on your machine? APP_PORT=8080 GRAFANA_PORT=3300 docker compose ...
+k3s kubectl get nodes -o wide
+k3s kubectl -n printing-queue get deploy,sts,pods,svc,ingress,hpa,cronjob,pvc -o wide
+k3s kubectl -n printing-queue logs deploy/app --tail=30
+k3s kubectl -n printing-queue get jobs
+k3s kubectl -n observability get pods,pvc
+journalctl -u k3s --no-pager -n 50
 ```
 
-Run the tests and the linter without Docker:
+Cost: illustrative fixed-resource estimate ~$104.38 for an always-on 730-hour month before variable transfer/storage/request costs, taxes or Learner Lab credits (see report). Do not force-delete S3/ECR data; approve teardown explicitly after exporting evidence and data.
 
-```bash
-make venv && make test && make lint
-```
+## Submission status
 
-## Configuration (environment variables)
-
-Every setting is an environment variable. **Any secret can instead be read from
-a file**: set `NAME_FILE=/path/to/file` (this is how Kubernetes and Docker
-secrets are mounted).
-
-| Variable | Required | Example / default | Meaning |
-|---|---|---|---|
-| `SECRET_KEY` | **yes** | 48 random chars | App secret. The app refuses to start if it's missing or shorter than 32 characters. |
-| `DB_URL` | **yes** | `postgresql+psycopg://app_rw:${DB_PASSWORD}@db:5432/campus` | Database. Use `mysql+pymysql://...` for MySQL. |
-| `DB_PASSWORD` | if `DB_URL` has `${DB_PASSWORD}` | from your secret manager | Filled into `DB_URL` and URL-encoded by the app. |
-| `CLICKHOUSE_URL` | no | `clickhouse://analytics:PW@clickhouse:8123/campus` | Enables the ClickHouse events table. |
-| `STORAGE_BACKEND` | no | `local` · `s3` · `gcs` | Where attachments go. |
-| `BUCKET` | for s3/gcs | `ivanov-230103-files` | Bucket name (or a folder for `local`). |
-| `APP_NAME` | no | `printing-queue` | Shown on the home page. |
-| `APP_OWNER` | no | `Ivanov Ivan (230103001)` | **Put your name and ID here.** Shown on `/` and `/info`. |
-| `APP_VERSION`, `GIT_SHA` | no | set by your CI | Shown on `/info`; useful to prove which release is running. |
-| `LOG_LEVEL`, `LOG_FORMAT` | no | `INFO`, `json` | Logging. Keep JSON in production. |
-| `AUTH_POLICY_MIN_LENGTH` | no | `12` | Used by the password checker. |
-
-Cloud credentials are **not** configured here. boto3 (AWS) and
-google-cloud-storage (GCP) use their default credential chains: an instance
-role or service account in the cloud, `AWS_ENDPOINT_URL` for local emulators.
-Never put access keys in the image, the repo or `.env` files you commit.
-
-## Endpoints
-
-| Method & path | What it does |
-|---|---|
-| `GET /` | HTML page with app name, owner, version and the host that served it |
-| `GET /info` | JSON: version, git sha, hostname, db engine, storage backend |
-| `GET /healthz` | Liveness: the process is up (no dependencies checked) |
-| `GET /readyz` | Readiness: database and storage reachable, else **503** |
-| `GET /metrics` | Prometheus: `http_requests_total`, `http_request_duration_seconds`, `items_total`, `db_up` |
-| `GET/POST /api/items` | List (with `limit`, `offset`) / create items |
-| `GET/PUT/DELETE /api/items/{id}` | Read / update / delete one item |
-| `POST/GET /api/items/{id}/attachment` | Upload / download a file (multipart field `file`, max 10 MB) |
-| `POST /api/admin/check-password` | `{"password": "..."}` → which policy rules pass |
-
-Interactive API docs: `http://localhost:8000/docs`.
-
-## What's in the repo
-
-```
-app/                 the service (FastAPI, SQLAlchemy, prometheus-client)
-app/sql/             EXAMPLE least-privilege roles for PostgreSQL / MySQL, ClickHouse DDL
-tests/               pytest suite (uses SQLite, no services needed)
-Dockerfile           multi-stage, non-root, with HEALTHCHECK
-compose.yaml         LOCAL development only
-deploy/local/        Prometheus + Grafana config for the local monitoring profile
-.github/workflows/   ci.yml: lint + tests only
-```
-
-## What is deliberately left for you
-
-The template stops at "runs on my laptop". Your project adds, depending on your
-course and variant:
-
-- **Infrastructure as code** (Terraform) for your cloud: AWS **or** GCP.
-- **Networking**: your own VPC, subnets and firewall rules; the database is
-  never reachable from the internet.
-- **Orchestration**: Kubernetes manifests or a Helm chart (Deployment,
-  Service, Ingress, probes using `/healthz` and `/readyz`, resource limits,
-  autoscaling), or the platform your variant requires.
-- **Database**: your own PostgreSQL / MySQL (and ClickHouse if your variant
-  has it) with separate roles (`admin`, `app_rw`, `app_ro`), a password policy
-  and backups. Start from `app/sql/`, then harden it.
-- **Secrets**: a cloud secret manager (AWS Secrets Manager / SSM Parameter
-  Store, or GCP Secret Manager), delivered to the app as env vars or files.
-- **CI/CD**: extend `ci.yml` with image build, security checks (secret scan,
-  image scan, dependency audit, password policy), push to a registry, deploy
-  and rollback.
-- **Monitoring and logging**: scrape `/metrics`, dashboards, alert rules,
-  central collection of the JSON logs.
-
-Keep the app code mostly as it is: you're graded on how you build, ship, secure
-and run it, not on new features.
-
-## Troubleshooting: the app is down
-
-Work from the outside in. The namespace is `printing-queue`.
-
-| Step | Command | What it tells you |
-|---|---|---|
-| 1. Does it answer? | `./ops/healthcheck.sh http://<server-ip>` | `/healthz` = process alive, `/readyz` = database and storage reachable |
-| 2. Are the pods running? | `kubectl -n printing-queue get pods -o wide` | `CrashLoopBackOff`, `Pending`, restarts, which node |
-| 3. Why not? | `kubectl -n printing-queue describe pod <pod>` | events: failed probes, image pull errors, scheduling problems |
-| 4. What did the app say? | `kubectl -n printing-queue logs deploy/app --tail=100` | JSON log lines with `request_id` and `status` |
-| 5. Is the database up? | `kubectl -n printing-queue get sts,pvc` and `kubectl -n printing-queue logs mysql-0` | database pod and its volume |
-| 6. Is a node healthy? | `kubectl get nodes` and `kubectl top nodes` | `NotReady`, CPU/memory pressure |
-| 7. On the VM | `ss -ltnp`, `sudo journalctl -u k3s -n 100`, `df -h` | listening ports, k3s errors, full disk |
-| 8. Is the route open? | `curl -v http://<server-ip>/healthz` | firewall and ingress problems |
-| 9. Cannot reach the VM? | compare `curl -4 -s https://checkip.amazonaws.com` with `my_ip_cidr` | SSH is allowed only from the operator IP |
+Verified: running two-node cluster, backup/isolated restore, two app scrape targets and Loki logs from two replicas, and 26 managed Terraform resources imported. The new CD path and full acceptance checks are not all proven; see [REPORT.md](REPORT.md). The demo recording link and final tag must be supplied by the student after recording/freeze.

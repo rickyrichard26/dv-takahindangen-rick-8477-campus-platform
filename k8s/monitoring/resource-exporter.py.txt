@@ -1,0 +1,85 @@
+"""Read-only exporter: Kubernetes Metrics API + pod status + MySQL app_ro."""
+import json
+import ssl
+import threading
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+import pymysql
+from prometheus_client import CollectorRegistry, start_http_server
+from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
+
+credentials = Path("/run/service-account")
+db_password = Path("/run/db/password")
+
+def kube(path):
+    token = (credentials / "token").read_text().strip()
+    context = ssl.create_default_context(cafile=str(credentials / "ca.crt"))
+    request = Request(
+        "https://kubernetes.default.svc" + path,
+        headers={"Authorization": "Bearer " + token},
+    )
+    with urlopen(request, context=context, timeout=4) as response:
+        return json.load(response)["items"]
+
+def quantity(value):
+    units = {
+        "Ki": 1024, "Mi": 1024**2, "Gi": 1024**3, "Ti": 1024**4,
+        "n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "M": 1e6, "G": 1e9,
+    }
+    for suffix, multiplier in units.items():
+        if value.endswith(suffix):
+            return float(value[:-len(suffix)]) * multiplier
+    return float(value)
+
+class ResourceCollector:
+    def collect(self):
+        cpu = GaugeMetricFamily("css4003_node_cpu_cores", "Node CPU usage, cores", labels=["node"])
+        mem = GaugeMetricFamily("css4003_node_memory_bytes", "Node memory usage, bytes", labels=["node"])
+        restart = CounterMetricFamily("css4003_pod_restarts", "Container restart count", labels=["pod", "container"])
+        ready = GaugeMetricFamily("css4003_pod_ready", "Pod Ready condition", labels=["pod"])
+        kube_ok = 0
+        try:
+            for node in kube("/apis/metrics.k8s.io/v1beta1/nodes"):
+                name = node["metadata"]["name"]
+                cpu.add_metric([name], quantity(node["usage"]["cpu"]))
+                mem.add_metric([name], quantity(node["usage"]["memory"]))
+            for pod in kube("/api/v1/namespaces/printing-queue/pods"):
+                name = pod["metadata"]["name"]
+                conditions = pod.get("status", {}).get("conditions", [])
+                ready.add_metric([name], int(any(c["type"] == "Ready" and c["status"] == "True" for c in conditions)))
+                for container in pod.get("status", {}).get("containerStatuses", []):
+                    restart.add_metric([name, container["name"]], container["restartCount"])
+            kube_ok = 1
+        except Exception:
+            # Do not print API credentials or response bodies.
+            pass
+        yield GaugeMetricFamily("css4003_kubernetes_metrics_up", "Metrics and pod API read succeeds", value=kube_ok)
+        yield cpu
+        yield mem
+        yield restart
+        yield ready
+        db_ok = 0
+        try:
+            with pymysql.connect(
+                host="mysql", user="app_ro", password=db_password.read_text().strip(),
+                database="campus", connect_timeout=3, read_timeout=3, write_timeout=3,
+            ) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT COUNT(*) FROM campus.print_jobs")
+                    jobs = int(cursor.fetchone()[0])
+                    cursor.execute("SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Queries')")
+                    status = {key.lower(): int(value) for key, value in cursor.fetchall()}
+            db_ok = 1
+            yield GaugeMetricFamily("css4003_mysql_print_jobs", "Shared MySQL print jobs", value=jobs)
+            yield GaugeMetricFamily("css4003_mysql_threads_connected", "MySQL connected threads", value=status.get("threads_connected", 0))
+            yield CounterMetricFamily("css4003_mysql_queries", "MySQL query count", value=status.get("queries", 0))
+        except Exception:
+            # Return explicit up=0 rather than leaking connection parameters.
+            pass
+        yield GaugeMetricFamily("css4003_mysql_up", "Direct MySQL read-only connection succeeds", value=db_ok)
+
+registry = CollectorRegistry()
+registry.register(ResourceCollector())
+start_http_server(9104, addr="0.0.0.0", registry=registry)
+threading.Event().wait()
