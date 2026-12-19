@@ -93,9 +93,10 @@ MYSQL
     pod=$(k get pods -l app.kubernetes.io/name=app -o json | jq -r '[.items[]|select(.metadata.deletionTimestamp==null and any(.status.conditions[]?;.type=="Ready" and .status=="True"))][0].metadata.name')
     k exec "$pod" -- python -c '
 import json,urllib.request
-for label,pw in [("weak","weak"),("long no symbol","A"*16)]:
+for label,pw in [("weak","weak"),("strong no symbol","Css4003DemoPass1234")]:
   req=urllib.request.Request("http://127.0.0.1:8000/api/admin/check-password",data=json.dumps({"password":pw}).encode(),headers={"Content-Type":"application/json"})
-  with urllib.request.urlopen(req,timeout=5) as r: print(label,json.loads(r.read()))
+  with urllib.request.urlopen(req,timeout=5) as r:
+    result=json.loads(r.read()); print(label,result); assert result["ok"] == (label=="strong no symbol")
 '
     echo "DB ACCEPTANCE CHECKS COMPLETE"
     ;;
@@ -109,7 +110,7 @@ for label,pw in [("weak","weak"),("long no symbol","A"*16)]:
     old_app=$(k get secret app-secrets -o jsonpath='{.data.db_password}' | base64 -d)
     [[ "$old" == "$old_db" && "$old" == "$old_app" ]] || die "Existing secret mismatch"
     unset old_db old_app
-    new=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+    new=$(python3 -c 'import secrets; print("Aa1"+secrets.token_hex(24))')
     sql() {
       k exec -i mysql-0 -- bash -c 'export MYSQL_PWD="$(cat /run/secrets/db/root_password)"; exec mysql -uroot --protocol=socket' 
     }
