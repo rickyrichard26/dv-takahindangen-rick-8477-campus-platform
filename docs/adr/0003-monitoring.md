@@ -1,6 +1,6 @@
 # ADR 0003: Private in-cluster Prometheus and Grafana
 
-- Status: Proposed; runtime deployment and evidence pending.
+- Status: Accepted and verified by operator CloudShell output; see [monitoring evidence](../verification/monitoring-20261219.md).
 - Context: two k3s nodes and 2–6 app replicas. Personalized alerts: HTTP error ratio >1%, p95 latency >700ms. Loki and Alloy logging will be a separate deployment.
 - Decision: use a headless app-metrics Service and Prometheus DNS A discovery (15s scrape/refresh), so existing and autoscaled replicas are direct targets without cluster-wide discovery permissions. Exclude health, readiness and metrics probes from user traffic/error/latency calculations. Use 5-minute rates and a 2-minute sustained breach as the alert policy; replica and DB availability are also checked.
 - Storage: Prometheus on a 2Gi local-path PVC, 7-day/1GB maximum retention; Grafana on 1Gi local-path PVC. Both pinned to the existing server node and configured with resource requests/limits. These are not HA and use disk on the existing EC2 node, not additional AWS instances or EBS volumes.

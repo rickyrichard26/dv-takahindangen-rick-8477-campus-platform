@@ -139,3 +139,16 @@ jobs:
           python3 -m json.tool k8s/monitoring/printing-queue.json >/dev/null
           bash -n ops/install-monitoring.sh
           bash -n ops/verify-monitoring.sh
+
+  logging-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Loki and Alloy with pinned production binaries
+        run: |
+          docker run --rm -v "$PWD/k8s/logging:/work:ro" grafana/loki:3.7.11 -config.file=/work/loki.yml -verify-config=true
+          docker run --rm --entrypoint /bin/alloy -v "$PWD/k8s/logging:/work:ro" grafana/alloy:v1.23.0 validate /work/config.alloy
+          python3 -m json.tool k8s/monitoring/printing-queue-logs.json >/dev/null
+          bash -n ops/install-logging.sh
+          bash -n ops/verify-logging.sh

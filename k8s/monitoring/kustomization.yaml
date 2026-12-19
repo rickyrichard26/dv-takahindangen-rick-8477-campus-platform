@@ -14,4 +14,4 @@ configMapGenerator:
   - name: grafana-providers
     files: [grafana-providers.yml]
   - name: grafana-dashboards
-    files: [printing-queue.json]
+    files: [printing-queue.json, printing-queue-logs.json]
