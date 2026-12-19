@@ -1,0 +1,14 @@
+# This headless Service resolves to each app pod IP (including HPA replicas).
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-metrics
+  namespace: printing-queue
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: app
+  ports:
+    - name: metrics
+      port: 8000
+      targetPort: 8000

@@ -126,3 +126,16 @@ jobs:
           gzip -t "$tmp/"*.sql.gz
           gzip -dc "$tmp/"*.sql.gz | grep 'INSERT INTO `print_jobs`' >/dev/null
           echo "Actual mysqldump backup and data check passed"
+
+  monitoring-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Prometheus configuration and personal alert thresholds
+        run: |
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/k8s/monitoring:/etc/prometheus:ro" -w /etc/prometheus prom/prometheus:v3.5.0 check config prometheus.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/k8s/monitoring:/etc/prometheus:ro" -w /etc/prometheus prom/prometheus:v3.5.0 test rules alerts.test.yml
+          python3 -m json.tool k8s/monitoring/printing-queue.json >/dev/null
+          bash -n ops/install-monitoring.sh
+          bash -n ops/verify-monitoring.sh
