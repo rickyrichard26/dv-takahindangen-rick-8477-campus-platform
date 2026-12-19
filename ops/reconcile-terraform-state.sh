@@ -34,7 +34,7 @@ terraform plan -input=false -lock-timeout=30s -var=adopt_existing_buckets=true \
 # Fail closed unless every managed change is only a CREATE of one of the two
 # Terraform-only entries with the exact existing bucket name. Never permit update/delete.
 terraform show -json .recovery/adopt-buckets.tfplan |
-  jq -e '(.variables.adopt_existing_buckets.value==true) and
+  jq -e '((.variables.adopt_existing_buckets.value|tostring)=="true") and
     any(.planned_values.root_module.resources[]?; .address=="terraform_data.backup_bucket" and .values.input.bucket=="dv-takahindangen-rick-8477-backups-851725525180") and
     any(.planned_values.root_module.resources[]?; .address=="terraform_data.files_bucket" and .values.input.bucket=="dv-takahindangen-rick-8477-files-851725525180") and
     all(.resource_changes[]? | select(.mode=="managed" and .change.actions!=["no-op"]);
