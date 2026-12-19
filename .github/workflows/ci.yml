@@ -5,6 +5,7 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -152,3 +153,114 @@ jobs:
           python3 -m json.tool k8s/monitoring/printing-queue-logs.json >/dev/null
           bash -n ops/install-logging.sh
           bash -n ops/verify-logging.sh
+
+  deploy:
+    # Only trusted pushes; PR/fork code never gets AWS credentials.
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [test, gitleaks, pip-audit, trivy-image, iac-scan, password-policy, mysql-backup-integration, monitoring-config, logging-config]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: prod
+    concurrency:
+      group: css4003-prod
+      cancel-in-progress: false
+    env:
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_PAGER: ""
+      ECR_REPOSITORY: dv-takahindangen-rick-8477-app
+      COMMIT_SHA: ${{ github.sha }}
+      DEPLOY_REF: ${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve immutable image (reuse an already-published SHA)
+        id: image
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY" && test -n "$AWS_SESSION_TOKEN"
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          registry="$account.dkr.ecr.us-east-1.amazonaws.com"
+          repo="$registry/$ECR_REPOSITORY"
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null
+          version="sha-${COMMIT_SHA:0:7}"
+          if [[ "$DEPLOY_REF" == refs/tags/* ]]; then
+            version="${DEPLOY_REF#refs/tags/}"
+            [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          digest="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --query "imageIds[?imageTag=='$COMMIT_SHA'].imageDigest | [0]" --output text)"
+          if [[ "$digest" == None ]]; then
+            echo "existing=false" >> "$GITHUB_OUTPUT"
+          else
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" >/dev/null
+            trap 'docker logout "$registry" >/dev/null 2>&1 || true' EXIT
+            docker pull "$repo@$digest"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$repo@$digest")" = "$COMMIT_SHA"
+            docker tag "$repo@$digest" css4003-release:verified
+            echo "existing=true" >> "$GITHUB_OUTPUT"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "repo=$repo"
+            echo "registry=$registry"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build release image
+        if: steps.image.outputs.existing == 'false'
+        run: docker build --label "org.opencontainers.image.revision=$COMMIT_SHA" -t css4003-release:verified .
+      - name: Scan the exact image to be deployed
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: css4003-release:verified
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - name: Publish immutable SHA and optional semver tag
+        id: publish
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          REPO: ${{ steps.image.outputs.repo }}
+          REGISTRY: ${{ steps.image.outputs.registry }}
+          EXISTING: ${{ steps.image.outputs.existing }}
+          EXISTING_DIGEST: ${{ steps.image.outputs.digest }}
+          VERSION: ${{ steps.image.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXISTING" == false ]]; then
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY" >/dev/null
+            trap 'docker logout "$REGISTRY" >/dev/null 2>&1 || true' EXIT
+            docker tag css4003-release:verified "$REPO:$COMMIT_SHA"
+            docker push "$REPO:$COMMIT_SHA"
+          fi
+          digest="$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$COMMIT_SHA" --query 'imageDetails[0].imageDigest' --output text)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ "$EXISTING" == true ]]; then test "$digest" = "$EXISTING_DIGEST"; fi
+          tag="$COMMIT_SHA"
+          if [[ "$DEPLOY_REF" == refs/tags/* ]]; then
+            current="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --query "imageIds[?imageTag=='$VERSION'].imageDigest | [0]" --output text)"
+            if [[ "$current" == None ]]; then
+              manifest="$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" --image-ids imageDigest="$digest" --query 'images[0].imageManifest' --output text)"
+              aws ecr put-image --repository-name "$ECR_REPOSITORY" --image-tag "$VERSION" --image-manifest "$manifest" >/dev/null
+            fi
+            test "$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$VERSION" --query 'imageDetails[0].imageDigest' --output text)" = "$digest"
+            tag="$VERSION"
+          fi
+          echo "image=$REPO:$tag@$digest" >> "$GITHUB_OUTPUT"
+          aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$tag" --query 'imageDetails[0].{Digest:imageDigest,Tags:imageTags,CompressedBytes:imageSizeInBytes}' --output json
+      - name: Deploy via SSM and verify continuous readiness
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          IMAGE: ${{ steps.publish.outputs.image }}
+          VERSION: ${{ steps.image.outputs.version }}
+        run: bash ops/ssm-deploy-release.sh "$IMAGE" "$COMMIT_SHA" "$VERSION"

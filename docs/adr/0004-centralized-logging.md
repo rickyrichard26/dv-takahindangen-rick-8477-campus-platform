@@ -1,6 +1,6 @@
 # ADR 0004: Project-scoped Loki and Alloy logs
 
-- Status: Proposed; runtime verification pending.
+- Status: Accepted; runtime verification completed on 2026-12-19 (see [evidence](../verification/logging-20261219.md)).
 - Decision: standalone Loki using TSDB schema v13 with filesystem storage on an existing k3s agent and a 3Gi local-path PVC. Seven-day log retention (chosen for this lab, distinct from the mandated backup retention), rate-limit ingestion and use existing EC2 disk; no new S3 bucket or EBS volume. Not a high-availability store; local-path storage is node-local, not an enforced filesystem quota.
 - Alloy is a single non-privileged Deployment using the Kubernetes API, so it can collect containers across both nodes and discover autoscaled app replicas. A namespaced Role and RoleBinding allow reads of Pods and pod logs only in `printing-queue`. Labels are namespace, app, pod, container and node; request IDs stay inside the structured JSON log body rather than high-cardinality labels. No host filesystem mount and no other namespaces collected.
 - Loki uses a private ClusterIP and only Grafana/Alloy pods can reach its HTTP API by NetworkPolicy. The internal Loki endpoint is single-tenant without application-level auth; Grafana retains its authenticated private access.
