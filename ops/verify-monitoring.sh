@@ -46,7 +46,7 @@ echo "PROMETHEUS VERIFIED: $count healthy printing-queue scrape targets"
 
 rules=$(curl -fsS "$prom/api/v1/rules")
 jq '.data.groups[].rules[] | select(.type=="alerting") | {name,state,health}' <<<"$rules"
-jq -e '[.data.groups[].rules[] | select(.type=="alerting") | .name] | sort == ["PrintingQueueDatabaseUnavailable","PrintingQueueHighErrorRate","PrintingQueueHighP95Latency","PrintingQueueReplicaUnavailable"]' <<< "$rules" >/dev/null
+jq -e '[.data.groups[].rules[] | select(.type=="alerting") | .name] | sort == ["PrintingQueueDatabaseUnavailable","PrintingQueueHighErrorRate","PrintingQueueHighP95Latency","PrintingQueueReplicaUnavailable","PrintingQueueResourceExporterUnavailable"]' <<< "$rules" >/dev/null
 
 # Verify dashboard over the localhost port-forward without displaying credentials.
 password=$("${K[@]}" -n "$NS" get secret grafana-admin -o jsonpath='{.data.password}' | base64 -d)
