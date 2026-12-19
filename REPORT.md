@@ -23,7 +23,7 @@ The Printing Queue application is a FastAPI service for recording print jobs, tr
 | backup_cron_utc | 22 3 * * * | 03:22 UTC daily |
 | backup_retention_days | 7 | S3 lifecycle policy |
 
-- Implementation snapshot: b72476afc9f5497febc3bfe46463f54cc01c41c2
+- Implementation snapshot: 434051d3a357ea2cb9fe3db32d16c43c1d2d183b
 - Repository: https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform
 - The latest work is on draft PR #21 (fix/css4003-readiness-20261219). Main is protected. The final tag and deployment of the latest CI/CD workflow have not yet been confirmed.
 
@@ -95,7 +95,7 @@ A failed automatic backup was diagnosed, a dedicated account created, and a clie
 | Isolation | Temporary pod, Secret and NetworkPolicy cleaned up; production DB and PVC not used |
 
 - Verification proves a valid backup file and restored schema/row count in a disposable database, not a full production drop-and-restore drill or an observed post-fix automatic schedule. Restore and backup scripts have usage and non-zero failure handling.
-- Evidence: https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/b72476afc9f5497febc3bfe46463f54cc01c41c2/docs/verification/backup-restore-20261219.md ; https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/b72476afc9f5497febc3bfe46463f54cc01c41c2/docs/adr/0001-backup-user.md
+- Evidence: https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/434051d3a357ea2cb9fe3db32d16c43c1d2d183b/docs/verification/backup-restore-20261219.md ; https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/434051d3a357ea2cb9fe3db32d16c43c1d2d183b/docs/adr/0001-backup-user.md
 
 ## Monitoring and centralized logging
 Prometheus, Grafana, Loki and Alloy were installed in a private observability namespace; associated PVCs were observed Bound. The application is directly scraped on both replicas and produces structured JSON request logs.
@@ -116,7 +116,7 @@ Prometheus, Grafana, Loki and Alloy were installed in a private observability na
 ```
 
 - Prometheus node metrics and a dedicated DB exporter, node CPU/memory/restart dashboard panels and deliberately firing a live production alert remain incomplete. The reported two replica logs are genuine live checks, not a test of every system pod.
-- Evidence: https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/b72476afc9f5497febc3bfe46463f54cc01c41c2/docs/verification/monitoring-20261219.md ; https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/b72476afc9f5497febc3bfe46463f54cc01c41c2/docs/verification/logging-20261219.md
+- Evidence: https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/434051d3a357ea2cb9fe3db32d16c43c1d2d183b/docs/verification/monitoring-20261219.md ; https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/434051d3a357ea2cb9fe3db32d16c43c1d2d183b/docs/verification/logging-20261219.md
 
 ## Terraform state recovery and cost
 The original CSS4003 local state was not found in CloudShell; the Movie Nights project has a separate state and was not touched. A dedicated recovery checkout imported existing resources instead of rebuilding the active platform.
@@ -126,7 +126,7 @@ The original CSS4003 local state was not found in CloudShell; the Movie Nights p
 | Terraform 1.9.8 | Requirements >=1.5; locked AWS 5.100.0 and random 3.9.1 providers |
 | Recovered state | 26 managed resources imported, including six SSM entries and original k3s token; 3 data sources |
 | Initial plan | 6 create / 3 update / 4 delete; four replacement proposals (both EC2s, key pair, token). Not applied. |
-| Reconciliation | Configuration changed to preserve existing node bootstrap, key and token; targeted read-only S3 verification can add two synthetic state entries. Latest reconciliation result not yet supplied. |
+| Reconciliation | Both S3 buckets verified; two Terraform-only entries added (28 managed entries total). Reconciled plan: 0 create, 3 in-place updates, 0 delete or replacement. EC2 metadata/root blocks and backup SSM description/tags differ. No full apply. |
 | State safety | Confidential local state and plan files excluded from Git; no destroy/recreate demonstration claimed. |
 
 | Illustrative 730-hour month (USD) | Calculation | Estimate |
@@ -139,7 +139,7 @@ The original CSS4003 local state was not found in CloudShell; the Movie Nights p
 
 - Estimate only: not actual billing, not a saved AWS Pricing Calculator estimate; excludes NAT data processing, transfer, ECR, S3 requests/storage, CPU surplus credits, tax and discounts. Learner Lab credits are limited. Resources were kept running for defence; no teardown claimed. Stop the lab when not needed; NAT/EIP/storage may still cost credits. Explicitly approve cleanup only after exporting required evidence/data.
 - Rate sources: https://aws.amazon.com/ec2/instance-types/t3/ ; https://aws.amazon.com/vpc/pricing/ ; https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-plan-storage-compare-volume-types.html
-- Evidence: https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/b72476afc9f5497febc3bfe46463f54cc01c41c2/docs/verification/terraform-recovery-20261219.md
+- Evidence: https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/blob/bcc2094736519608f3160d3140c77bf39be78c22/docs/verification/terraform-recovery-20261219.md
 
 ## Acceptance checklist and defence
 The following is the current honest acceptance status against the 13 required assignment components, based on observed CloudShell/SSM output, repository inspections, and successful CI logs.
@@ -157,9 +157,9 @@ The following is the current honest acceptance status against the 13 required as
 | 5.9 Monitoring | Partial - app RED dashboard/rules verified; node/DB exporters and live firing pending. |
 | 5.10 Logging | Verified two replicas + request-ID query, 7-day configuration. |
 | 5.11 CI/CD | Implemented; prod approval and end-to-end merge/tag CD/rollback unverified. |
-| 5.12 IaC | Partial - 26 imports, safe reconciliation; clean plan/destroy-apply test pending. |
+| 5.12 IaC | Partial - 26 imports + 2 state-only entries, zero-destroy plan verified (0/3/0); zero-change plan/destroy-apply test pending. |
 | 5.13 Documentation | Five ADRs, evidence, report and cost estimate; final tag, pricing calculator artifact, recorded video pending. |
 
 - Defence priorities: show kubectl get nodes; app pods, HPA and PVC; GET /info and /readyz; show completed backup and S3 list; Grafana/Prometheus targets, Loki request_id queries; successful CI and failed Trivy run. Explain why k3s, separate buckets, scoped logs and state recovery.
-- Repository evidence snapshot: https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/tree/b72476afc9f5497febc3bfe46463f54cc01c41c2
+- Repository evidence snapshot: https://github.com/rickyrichard26/dv-takahindangen-rick-8477-campus-platform/tree/434051d3a357ea2cb9fe3db32d16c43c1d2d183b
 - Course source: CSS4003 DevOps 2 - Final Project, My Service in Production, provided assignment PDF (sections 4-7).
