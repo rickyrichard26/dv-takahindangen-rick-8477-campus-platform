@@ -87,3 +87,42 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Password policy gate (min length 15, symbol not required)
         run: python ops/check_password_policy.py
+
+  mysql-backup-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test actual MySQL 8.4.6 backup client and least-privilege account
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'docker rm -f backup-ci-db >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          root_pw=$(openssl rand -hex 24)
+          backup_pw=$(openssl rand -hex 24)
+          docker run -d --name backup-ci-db -e MYSQL_ROOT_PASSWORD="$root_pw" \
+            -e MYSQL_DATABASE=campus mysql:8.4.6
+          ready=0
+          for attempt in $(seq 1 45); do
+            if docker exec backup-ci-db sh -c 'test "$(cat /proc/1/comm)" = mysqld' \
+              && docker exec -e MYSQL_PWD="$root_pw" backup-ci-db mysql -uroot campus -Nse 'SELECT 1' >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = 1
+          docker exec -i -e MYSQL_PWD="$root_pw" backup-ci-db mysql -uroot <<SQL
+          CREATE TABLE campus.print_jobs (id INT PRIMARY KEY);
+          INSERT INTO campus.print_jobs VALUES (1);
+          CREATE USER 'backup'@'%' IDENTIFIED BY '${backup_pw}';
+          GRANT SELECT, SHOW VIEW, TRIGGER ON campus.* TO 'backup'@'%';
+          SQL
+          docker run --rm --network container:backup-ci-db \
+            -e DB_HOST=127.0.0.1 -e DB_USER=backup -e DB_PASSWORD="$backup_pw" -e BACKUP_DIR=/backup \
+            -v "$PWD/ops/backup.sh:/scripts/backup.sh:ro" -v "$tmp:/backup" \
+            --entrypoint bash mysql:8.4.6 /scripts/backup.sh
+          gzip -t "$tmp/"*.sql.gz
+          gzip -dc "$tmp/"*.sql.gz | grep 'INSERT INTO `print_jobs`' >/dev/null
+          echo "Actual mysqldump backup and data check passed"
